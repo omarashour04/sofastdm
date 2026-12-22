@@ -113,6 +113,15 @@ pub fn part_path(dest: &Path) -> PathBuf {
     p.into()
 }
 
+/// Like `reserve`, for a download that fills a folder: the part is an empty folder.
+pub fn reserve_folder(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let dest = reserve(dir, name)?;
+    let part = part_path(&dest);
+    std::fs::remove_file(&part)?;
+    std::fs::create_dir(&part)?;
+    Ok(dest)
+}
+
 /// Picks a free name in `dir` ("a (1).zip" if needed) and reserves it by creating the part file.
 pub fn reserve(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;

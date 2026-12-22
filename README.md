@@ -18,15 +18,22 @@ running or can't fetch the file (for example, some downloads that a site creates
 ### Videos
 
 Start a video, click the sofastdm button in Chrome, choose a quality and press **Download video**. It saves plain
-video files and streams (HLS), and joins picture and sound into one MP4 without re-encoding.
+video files and streams (HLS and DASH), and joins picture and sound into one MP4 without re-encoding.
 
-It can't save YouTube, copy-protected videos (Netflix and similar), live streams that are still running, or sites that
-only use another streaming format (DASH). Save only videos you own or are allowed to keep.
+Each video shows its length, longest first, and anything under a minute is marked as a short clip. It can't save YouTube,
+copy-protected videos (Netflix and similar), or live streams that are still running. Save only videos you own or are allowed to keep.
 
 ### Send to phone
 
-Press **Send to phone** on a finished download and scan the code. The phone must be on the same network. The link leads
-to that one file and works for 30 minutes. It is plain HTTP, so use it on networks you trust.
+Press **Send to phone** on a finished download and scan the code. The phone must be on the same network. The phone's own
+browser does the download, so it goes on with the page closed or the phone locked. The page shows progress, and
+**Stop sending** on either side ends it. The link leads to that one file and works for 30 minutes. It is plain HTTP, so use it on networks you trust.
+
+### Torrents
+
+Paste a magnet link, open a `.torrent` file, or drop one on the window. Each torrent gets its own folder. Like every
+torrent app, it sends parts to others while it downloads (100 KB/s at most, see Settings), and other people in the
+torrent can see your internet address. It stops sending when the download ends. Download only what you are allowed to.
 
 ### AI apps (MCP)
 
@@ -39,7 +46,8 @@ anything. Copy the exact settings from **Settings > Let AI apps download with so
 
 ## How it is fast
 
-- Each file is split over up to 16 connections (32 at most, in Settings).
+- Each file starts with 4 connections. sofastdm adds more, up to 32, only while that makes it faster, and remembers for a
+  day what worked for each site. You can also fix the number in Settings.
 - When a connection finishes, it takes half of the largest piece still in progress, so none sit idle.
 - HTTP/1.1 on purpose: HTTP/2 would put every piece through a single connection.
 - If a server refuses some connections, the download carries on with those it accepts.
@@ -47,11 +55,16 @@ anything. Copy the exact settings from **Settings > Let AI apps download with so
 
 It can't go faster than your internet line. It helps when a server limits the speed of each connection.
 
+## Privacy
+
+- Once a day it asks GitHub for the newest version number. You can turn that off in Settings.
+- The log (**Logs** in the window) names files and sites, never full links or logins. It stays on your PC.
+
 ## Layout
 
 | Folder | What it is |
 |---|---|
-| `core/` | Engine, queue, video streams, Send to phone, MCP, and the local bridge for the extension. No interface code |
+| `core/` | Engine, queue, video streams, torrents, Send to phone, updates, MCP, and the local bridge for the extension. No interface code |
 | `app/` | The window (Tauri; the page is in `app/ui/`) |
 | `setup/` | Setup program (Inno Setup) and the script that builds it |
 | `tools/` | Script that draws the logo and icons |

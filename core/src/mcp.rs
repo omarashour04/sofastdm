@@ -10,11 +10,11 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 
 fn tools() -> Value {
     let id = json!({ "type": "object", "properties": { "id": { "type": "integer", "description": "The download's id, from download or list_downloads" } }, "required": ["id"] });
-    let url = json!({ "type": "string", "description": "An http or https link" });
+    let url = json!({ "type": "string", "description": "An http or https link, or a magnet link when downloading" });
     json!([
         {
             "name": "download", "title": "Download a file",
-            "description": "Downloads a file to this PC with sofastdm. Takes a direct link to a file, or a video stream (.m3u8). Returns at once with an id; use list_downloads to follow it. Links to ordinary web pages, such as YouTube pages, don't work.",
+            "description": "Downloads a file to this PC with sofastdm. Takes a direct link to a file, a video stream (.m3u8 or .mpd), or a magnet link. Returns at once with an id; use list_downloads to follow it. Links to ordinary web pages, such as YouTube pages, don't work.",
             "inputSchema": { "type": "object", "properties": {
                 "url": url,
                 "name": { "type": "string", "description": "File name to save as. Leave out to use the site's own name" },

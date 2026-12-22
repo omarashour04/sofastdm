@@ -30,7 +30,7 @@ async function call(cmd, args) {
 }
 
 // Adding links
-const links = () => [...new Set($("links").value.match(/https?:\/\/[^\s"'<>]+/gi) || [])];
+const links = () => [...new Set($("links").value.match(/(?:https?:\/\/|magnet:\?)[^\s"'<>]+/gi) || [])];
 function onInput() {
   const n = links().length, box = $("links");
   $("go").disabled = n === 0;
@@ -68,6 +68,8 @@ $("add").addEventListener("submit", async (e) => {
   $("when").hidden = true;
   onInput();
 });
+
+$("torrentFile").onclick = () => { notice(""); call("pick_torrent"); };
 
 // Numbers in the logo's pixels: each row is a 5-bit pattern
 const GLYPHS = {
@@ -123,8 +125,10 @@ function info(v) {
     case "running": {
       if (!v.conns && !v.speed) return v.received && v.received === v.total ? "Finishing" : "Connecting";
       let t = `${got} at ${bytes(v.speed)}/s`;
+      if (v.torrent && !v.total) return "Looking for people who share this torrent";
+      if (v.torrent && !v.conns && v.received < v.total) return `${got}, looking for people who share it`;
       if (v.total && v.speed > 1024) t += `, ${duration((v.total - v.received) / v.speed)} left`;
-      return t + (v.conns > 1 ? `, ${v.conns} connections` : v.resumable ? "" : ", this server allows one connection");
+      return t + (v.torrent ? `, from ${v.conns} ${v.conns === 1 ? "person" : "people"}` : v.conns > 1 ? `, ${v.conns} connections` : v.resumable ? "" : ", this server allows one connection");
     }
     case "queued":
       if (v.start_at) return `Starts ${new Date(v.start_at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", day: "numeric", month: "short" })}`;
@@ -142,6 +146,7 @@ const ACTIONS = {
   scheduled: [["Start now", "resume"], ["Remove", "remove"]],
   paused: [["Resume", "resume"], ["Remove", "remove"]],
   failed: [["Try again", "resume"], ["Remove", "remove"]],
+  folder: [["Open folder", "open_file"], ["Delete files", "delete_file"], ["Remove from list", "remove"]],
   done: [["Open", "open_file"], ["Show in folder", "show_in_folder"], ["Send to phone", "send_to_phone"], ["Delete file", "delete_file"], ["Remove from list", "remove"]],
 };
 async function sure(title, text, yes) {
@@ -164,11 +169,14 @@ async function sendToPhone(v) {
   $("qr").replaceChildren(svg);
   $("phoneName").textContent = v.name;
   $("phoneState").textContent = "";
+  $("phoneStop").hidden = true;
+  $("phoneStop").onclick = () => invoke("stop_sending", { code: r.code });
   $("phone").showModal();
   const timer = setInterval(async () => {
     if (!$("phone").open) return clearInterval(timer);
     const p = await invoke("phone_progress", { code: r.code });
-    $("phoneState").textContent = !p ? "This code has expired. Close this and press Send to phone again."
+    $("phoneStop").hidden = !p || p.stopped || !(p.active || (p.sent && p.sent < p.total));
+    $("phoneState").textContent = p?.stopped ? "Sending stopped, and the link is off." : !p ? "This code has expired. Close this and press Send to phone again."
       : p.sent && p.sent === p.total && !p.active ? "Sent to your phone."
       : p.sent ? `Sending, ${Math.floor((p.sent / p.total) * 100)}%` : "";
   }, 500);
@@ -202,7 +210,7 @@ function paint(v, parent) {
   digits(q(".pct"), pct, 3);
   set(q(".info"), info(v) || "");
   q(".info").classList.toggle("error", v.state === "failed");
-  const kind = v.state === "queued" && v.start_at ? "scheduled" : v.state;
+  const kind = v.state === "queued" && v.start_at ? "scheduled" : v.folder ? "folder" : v.state;
   if (el.dataset.kind !== kind) {
     el.dataset.kind = kind;
     q(".actions").replaceChildren(...ACTIONS[kind].map(([label, cmd]) => {
@@ -263,7 +271,13 @@ $("openSettings").onclick = () => {
   $("sort").checked = settings.sort;
   $("maxActive").value = settings.max_active;
   $("conns").value = settings.conns;
+  $("autoConns").checked = settings.auto_conns;
+  $("conns").disabled = settings.auto_conns;
+  $("popup").checked = settings.popup;
+  $("notify").checked = settings.notify;
+  $("checkUpdates").checked = settings.check_updates;
   $("limitKb").value = settings.limit_kb;
+  $("uploadKb").value = settings.upload_kb;
   $("autostart").checked = autostart;
   $("settingsError").hidden = true;
   $("settings").showModal();
@@ -272,12 +286,48 @@ invoke("version").then((v) => { $("version").textContent = `sofastdm ${v}`; });
 $("ai").ontoggle = async () => {
   if ($("ai").open) $("aiText").value = await invoke("ai_setup");
 };
-$("aiCopy").onclick = () => {
-  $("aiText").select();
-  document.execCommand("copy");
-  $("aiCopy").textContent = "Copied";
-  setTimeout(() => { $("aiCopy").textContent = "Copy"; }, 2000);
+const copies = (button, box) => {
+  $(button).onclick = () => {
+    $(box).select();
+    document.execCommand("copy");
+    $(button).textContent = "Copied";
+    setTimeout(() => { $(button).textContent = "Copy"; }, 2000);
+  };
 };
+copies("aiCopy", "aiText");
+copies("logCopy", "logText");
+$("autoConns").onchange = () => { $("conns").disabled = $("autoConns").checked; };
+
+// Logs
+async function showLog() {
+  const box = $("logText"), t = await invoke("log_text");
+  if (box.value === t) return;
+  const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.value = t || "Nothing yet.";
+  if (end) box.scrollTop = box.scrollHeight;
+}
+$("openLogs").onclick = async () => {
+  $("logs").showModal();
+  await showLog();
+  $("logText").scrollTop = $("logText").scrollHeight;
+  const timer = setInterval(() => ($("logs").open ? showLog() : clearInterval(timer)), 1000);
+};
+$("logFolder").onclick = () => call("open_logs");
+
+// New versions
+async function checkUpdate() {
+  const v = await invoke("check_update");
+  $("update").hidden = !v;
+  if (v) $("updateText").textContent = `sofastdm ${v} is out. Running downloads continue after the update.`;
+}
+$("updateGo").onclick = async () => {
+  $("updateGo").disabled = true;
+  $("updateGo").textContent = "Downloading";
+  await call("install_update");
+  $("updateGo").disabled = false;
+  $("updateGo").textContent = "Update";
+};
+setInterval(checkUpdate, 24 * 3600e3);
 $("pick").onclick = async () => {
   const p = await invoke("pick_folder", { current: $("dir").value });
   if (p) $("dir").value = p;
@@ -286,6 +336,7 @@ $("saveSettings").onclick = async (e) => {
   e.preventDefault();
   if (!$("settings").querySelector("form").reportValidity()) return;
   const next = {
+    ...settings, upload_kb: $("uploadKb").valueAsNumber || 0, auto_conns: $("autoConns").checked, popup: $("popup").checked, notify: $("notify").checked, check_updates: $("checkUpdates").checked,
     dir: $("dir").value, sort: $("sort").checked,
     max_active: $("maxActive").valueAsNumber || 3, conns: $("conns").valueAsNumber || 16, limit_kb: $("limitKb").valueAsNumber || 0,
   };
@@ -303,7 +354,16 @@ $("resumeAll").onclick = () => call("resume_all");
 $("clear").onclick = () => call("clear_done");
 
 loadSettings();
-refresh();
-setInterval(() => document.hidden || refresh(), 400);
+checkUpdate();
+// Repaints when something changes, and not at all while hidden
+(async () => {
+  let seen = 0;
+  for (;;) {
+    if (document.hidden) await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+    await refresh().catch(() => {});
+    seen = await invoke("changed", { seen }).catch(() => 0);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+})();
 addEventListener("focus", refresh);
 $("links").focus();

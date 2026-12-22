@@ -11,16 +11,18 @@
   <img class="logo" src="logo.png" width="64" height="64" alt="sofastdm">
   <form id="add">
     <label for="links" class="sr">Links to download</label>
-    <textarea id="links" rows="1" spellcheck="false" placeholder="Paste one link, or a whole list"></textarea>
+    <textarea id="links" rows="1" spellcheck="false" placeholder="Paste one link, a whole list, or a magnet link"></textarea>
     <button class="primary" id="go" disabled>Download</button>
     <div class="later">
       <label><input type="checkbox" id="later"> Start later</label>
       <input type="datetime-local" id="when" aria-label="Start time" hidden>
+      <button type="button" id="torrentFile">Open torrent file</button>
     </div>
   </form>
 </header>
 
 <main>
+  <p id="update" hidden><span id="updateText"></span> <button id="updateGo">Update</button></p>
   <p id="notice" role="status" hidden></p>
   <section id="current"><ul id="live"></ul></section>
   <section id="finished" hidden>
@@ -42,6 +44,7 @@
   <span class="by"><span id="version"></span> by Whobuiltdis</span>
   <button class="quiet" id="pauseAll">Pause all</button>
   <button class="quiet" id="resumeAll">Resume all</button>
+  <button class="quiet" id="openLogs">Logs</button>
   <button class="quiet" id="openSettings">Settings</button>
 </footer>
 
@@ -53,9 +56,14 @@
     </label>
     <label class="check"><input type="checkbox" id="sort"> Sort into folders by type: Videos, Music, Documents and so on</label>
     <label class="row">Downloads at the same time <input type="number" id="maxActive" min="1" max="20"></label>
+    <label class="check"><input type="checkbox" id="autoConns"> Find the fastest number of connections for each site</label>
     <label class="row">Connections per download <input type="number" id="conns" min="1" max="32"></label>
     <label class="row">Speed limit in KB/s, 0 for none <input type="number" id="limitKb" min="0" step="100"></label>
+    <label class="row">Torrent upload limit in KB/s, 0 for none <input type="number" id="uploadKb" min="0" step="10"></label>
     <label class="check"><input type="checkbox" id="autostart"> Start with Windows, so Chrome downloads always reach sofastdm</label>
+    <label class="check"><input type="checkbox" id="popup"> Bring up this window when a download starts</label>
+    <label class="check"><input type="checkbox" id="notify"> Show a notification when a download starts and ends</label>
+    <label class="check"><input type="checkbox" id="checkUpdates"> Look for new versions on GitHub once a day</label>
     <details id="ai">
       <summary>Let AI apps download with sofastdm</summary>
       <p>For Claude, Cursor, VS Code and other apps that support MCP. Add this to the app's MCP settings, then restart it. It can start, list, pause and resume downloads, but not delete anything.</p>
@@ -87,7 +95,16 @@
         <p id="phoneState" role="status"></p>
       </div>
     </div>
-    <div class="end"><button class="primary" value="done">Done</button></div>
+    <div class="end"><button type="button" class="quiet" id="phoneStop" hidden>Stop sending</button><button class="primary" value="done">Done</button></div>
+  </form>
+</dialog>
+
+<dialog id="logs" aria-labelledby="lt">
+  <form method="dialog">
+    <h2 id="lt">Logs</h2>
+    <p>What sofastdm did, newest at the bottom. It names files and sites, but never full links or logins.</p>
+    <textarea id="logText" rows="16" readonly spellcheck="false" wrap="off" aria-label="Log"></textarea>
+    <div class="end"><button type="button" class="quiet" id="logFolder">Open folder</button><button type="button" id="logCopy">Copy</button><button class="primary" value="done">Done</button></div>
   </form>
 </dialog>
 

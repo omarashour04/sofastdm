@@ -17,10 +17,32 @@ function megabytes(n) {
   const mb = n / 1048576;
   return mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB` : `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
-function row(title, choices, download) {
+const clock = (s) => {
+  s = Math.round(s);
+  const two = (n) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+};
+// Length and height of a plain video file, read from its first bytes. Empty if the site refuses.
+function measure(url) {
+  return new Promise((done) => {
+    const v = document.createElement("video");
+    const end = (r) => { v.removeAttribute("src"); v.load(); done(r); };
+    const timer = setTimeout(() => end({}), 5000);
+    v.preload = "metadata";
+    v.muted = true;
+    v.onloadedmetadata = () => { clearTimeout(timer); end({ secs: Number.isFinite(v.duration) ? v.duration : 0, height: Math.min(v.videoWidth, v.videoHeight) }); };
+    v.onerror = () => { clearTimeout(timer); end({}); };
+    v.src = url;
+  });
+}
+function row(title, choices, download, secs) {
   const li = document.createElement("li"), name = document.createElement("div"), line = document.createElement("div"), go = document.createElement("button");
   name.className = "name";
   name.textContent = title;
+  const length = document.createElement("div");
+  length.className = "length";
+  length.textContent = !secs ? "Length unknown" : secs < 60 ? `Short clip, ${clock(secs)}` : clock(secs);
+  length.classList.toggle("short", !!secs && secs < 60);
   line.className = "row";
   let pick;
   if (choices.length > 1) {
@@ -42,7 +64,7 @@ function row(title, choices, download) {
     if (!r.ok) name.textContent = r.error;
   };
   line.append(pick, go);
-  li.append(name, line);
+  li.append(name, length, line);
   $("list").append(li);
 }
 
@@ -59,13 +81,17 @@ async function showVideos() {
   const title = (tab.title || "video").replace(/^\(\d+\)\s*/, "").replace(/[/\\]/g, "-").slice(0, 120);
   const looks = await Promise.all(found.map(async (v) => {
     const req = await request(v);
-    if (v.kind === "file") return { v, req, choices: [{ label: "Original quality", size: v.size }] };
+    if (v.kind === "file") {
+      const m = await measure(v.url);
+      return { v, req, secs: m.secs, choices: [{ label: m.height ? `${m.height}p` : "Original quality", size: v.size }] };
+    }
     const r = await post("/look", req, 30000).catch(() => ({ error: "The sofastdm app didn't answer in time." }));
-    return { v, req, choices: r.choices || [], error: r.error };
+    return { v, req, secs: r.choices?.[0]?.secs, choices: r.choices || [], error: r.error };
   }));
   // A player also loads the list for the quality it is showing; that one is already among the choices.
   const inside = new Set(looks.flatMap((l) => l.choices.flatMap((c) => (c.url === l.v.url ? [] : [c.url, c.audio]))));
-  const good = looks.filter((l) => l.choices.length && !inside.has(l.v.url));
+  const good = looks.filter((l) => l.choices.length && !inside.has(l.v.url))
+    .sort((a, b) => (b.secs || 0) - (a.secs || 0) || (b.v.size || 0) - (a.v.size || 0)); // The real video is usually the longest
   good.forEach((l, i) => {
     const name = good.length > 1 ? `${title} (${i + 1})` : title;
     row(name, l.choices, async (c) => {
@@ -73,9 +99,9 @@ async function showVideos() {
       if (l.v.kind === "stream") return post("/video", { ...(await request({ ...l.v, url: c.url })), audio: c.audio, filename: name }, 5000);
       const ext = /webm/i.test(l.v.type) || /\.webm$/i.test(new URL(l.v.url).pathname) ? "webm" : /quicktime/i.test(l.v.type) ? "mov" : "mp4";
       return post("/add", { ...l.req, filename: `${name}.${ext}` }, 40000);
-    });
+    }, l.secs);
   });
-  say(good.length ? "" : looks.find((l) => l.error)?.error || "None found that can be saved.");
+  say(good.length && good.every((l) => l.secs && l.secs < 60) ? "Only short clips so far. If you want a longer video, start it, then open this again." : good.length ? "" : looks.find((l) => l.error)?.error || "None found that can be saved.");
 }
 
 post("/ping").then((r) => {

@@ -31,6 +31,33 @@ async fn only_the_code_opens_the_file() {
     }
     let second = s.offer_on(here, p.clone()).await.unwrap();
     assert_ne!(second.code, l.code);
+    // Continuing works only for the same version of the file.
+    let r = c.get(format!("{}/file", l.url)).header("range", "bytes=10-19").header("if-range", "\"other\"").send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    let tag = r.headers()["etag"].clone();
+    let r = c.get(format!("{}/file", l.url)).header("range", "bytes=10-19").header("if-range", tag).send().await.unwrap();
+    assert!(r.status().as_u16() == 206 && r.bytes().await.unwrap() == d[10..20]);
+
+    // Stop sending, in the middle of a transfer
+    let big = dir.join("big.bin");
+    std::fs::write(&big, common::data(60_000_000, 3)).unwrap();
+    let b = s.offer_on(here, big.clone()).await.unwrap();
+    let mut r = c.get(format!("{}/file", b.url)).send().await.unwrap();
+    r.chunk().await.unwrap().unwrap();
+    assert!(s.sending() && s.progress(&b.code).unwrap().active);
+    assert_eq!(s.offer_on(here, big).await.unwrap().code, b.code, "shows the transfer already going");
+    assert_eq!(c.post(format!("{}/stop", b.url)).send().await.unwrap().status().as_u16(), 204);
+    let mut got = 0;
+    let cut = loop {
+        match r.chunk().await { Ok(Some(b)) => got += b.len(), Ok(None) => break false, Err(_) => break true }
+    };
+    assert!(cut && got < 50_000_000, "cut {cut}, got {got}");
+    while s.progress(&b.code).unwrap().active {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let state = c.get(format!("{}/state", b.url)).send().await.unwrap().text().await.unwrap();
+    assert!(state.contains("\"stopped\":true"), "{state}");
+    assert_eq!(c.get(format!("{}/file", b.url)).send().await.unwrap().status().as_u16(), 404);
     std::fs::remove_file(&p).unwrap();
     assert!(s.offer_on(here, p).await.is_err());
     std::fs::remove_dir_all(dir).unwrap();

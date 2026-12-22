@@ -1,11 +1,15 @@
 pub mod bridge;
+mod dash;
 pub mod disk;
 pub mod engine;
 pub mod limiter;
 pub mod manager;
+pub mod log;
 pub mod mcp;
 pub mod mp4;
 pub mod names;
 pub mod share;
+pub mod torrent;
 pub mod ts;
+pub mod update;
 pub mod video;

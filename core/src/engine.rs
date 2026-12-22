@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
@@ -31,6 +31,7 @@ pub enum Fail {
     Disk(String),
     /// A stream that can't be saved, and why.
     Video(String),
+    Torrent(String),
 }
 
 impl fmt::Display for Fail {
@@ -42,7 +43,7 @@ impl fmt::Display for Fail {
             Fail::Http(c) => write!(f, "The server answered with error {c}."),
             Fail::Net(e) => write!(f, "Connection problem: {e}"),
             Fail::Changed => write!(f, "The file changed on the server during the download."),
-            Fail::Video(e) => write!(f, "{e}"),
+            Fail::Video(e) | Fail::Torrent(e) => write!(f, "{e}"),
             Fail::Disk(e) => write!(f, "Could not write to disk: {e}"),
         }
     }
@@ -190,12 +191,23 @@ struct Work {
     fatal: Option<Fail>,
 }
 
+/// How many connections a site was worth, for the next download from it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Learned {
+    pub conns: usize,
+    /// The site refused more than this.
+    pub capped: bool,
+}
+
 /// Live state of one download, shared with whoever is showing or saving its progress.
 pub struct Ctl {
     pub cancel: CancellationToken,
     work: Mutex<Work>,
     received: AtomicU64,
     conns: AtomicUsize,
+    /// The server turned some connections away.
+    refused: AtomicBool,
+    learned: Mutex<Option<Learned>>,
     file: Mutex<Option<Arc<File>>>,
     /// Where the finished file will go, once known.
     pub(crate) dest: Mutex<Option<PathBuf>>,
@@ -213,6 +225,8 @@ impl Ctl {
             work: Mutex::new(Work { segs, ..Default::default() }),
             received: AtomicU64::new(have),
             conns: AtomicUsize::new(0),
+            refused: AtomicBool::new(false),
+            learned: Mutex::new(None),
             file: Mutex::new(None),
             dest: Mutex::new(None),
         })
@@ -249,6 +263,10 @@ impl Ctl {
         self.conns.load(Relaxed)
     }
 
+    pub fn learned(&self) -> Option<Learned> {
+        *self.learned.lock().unwrap()
+    }
+
     pub fn segs(&self) -> Vec<Seg> {
         self.work.lock().unwrap().segs.clone()
     }
@@ -272,6 +290,8 @@ pub struct Job {
     pub url: Url,
     pub headers: HeaderMap,
     pub part: PathBuf,
+    /// More are added up to `max_conns` for as long as that makes it faster.
+    pub start_conns: usize,
     pub max_conns: usize,
     pub limiter: Arc<Limiter>,
     pub ctl: Arc<Ctl>,
@@ -338,7 +358,7 @@ async fn run_inner(job: Job, p: Probe) -> Result<Outcome, Fail> {
         ctl: job.ctl,
     });
     let result = match p.meta.total {
-        Some(total) if p.meta.ranges => ranged(&s, p, total, job.max_conns.max(1)).await,
+        Some(total) if p.meta.ranges => ranged(&s, p, total, job.start_conns.clamp(1, job.max_conns.max(1)), job.max_conns.max(1)).await,
         _ => single(&s, p, &job.url, &job.headers).await,
     };
     if result == Ok(Outcome::Done) {
@@ -354,7 +374,7 @@ async fn run_inner(job: Job, p: Probe) -> Result<Outcome, Fail> {
     result
 }
 
-async fn ranged(s: &Arc<Shared>, p: Probe, total: u64, max: usize) -> Result<Outcome, Fail> {
+async fn ranged(s: &Arc<Shared>, p: Probe, total: u64, start: usize, max: usize) -> Result<Outcome, Fail> {
     let mut first = None;
     {
         let mut w = s.ctl.work.lock().unwrap();
@@ -362,7 +382,7 @@ async fn ranged(s: &Arc<Shared>, p: Probe, total: u64, max: usize) -> Result<Out
             s.file.set_len(0).map_err(io)?;
             disk::set_sparse(&s.file, true);
             s.file.set_len(total).map_err(io)?;
-            let n = (total / MIN_SPLIT).clamp(1, max as u64);
+            let n = (total / MIN_SPLIT).clamp(1, start as u64);
             w.segs = (0..n).map(|i| Seg::new(total * i / n, total * (i + 1) / n)).collect();
         } else if s.file.metadata().map_err(io)?.len() != total {
             return Err(Fail::Changed);
@@ -371,16 +391,44 @@ async fn ranged(s: &Arc<Shared>, p: Probe, total: u64, max: usize) -> Result<Out
             w.segs[i].active = true;
             first = Some((i, p.resp));
         }
-        w.alive = max;
+        w.alive = start;
     }
     let mut set = JoinSet::new();
-    for _ in 0..max {
+    for _ in 0..start {
         set.spawn(worker(s.clone(), first.take()));
     }
-    while let Some(r) = set.join_next().await {
-        if let Err(e) = r {
-            s.stop.cancel();
-            return Err(Fail::Net(format!("internal error: {e}")));
+    let mut grow = (start < max).then(|| Grow { level: start, good: start, best: 0.0, settling: true, bytes: 0, since: Instant::now() });
+    let mut every = tokio::time::interval(GROW);
+    every.tick().await;
+    loop {
+        tokio::select! {
+            r = set.join_next() => match r {
+                None => break,
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    s.stop.cancel();
+                    return Err(Fail::Net(format!("internal error: {e}")));
+                }
+            },
+            _ = every.tick(), if grow.is_some() => {
+                let g = grow.as_mut().unwrap();
+                let mut w = s.ctl.work.lock().unwrap();
+                if s.ctl.refused.load(Relaxed) {
+                    *s.ctl.learned.lock().unwrap() = Some(Learned { conns: w.alive.max(1), capped: true });
+                    grow = None;
+                } else if w.alive < g.level {
+                    // Nearly done: there is no work left to share out.
+                    grow = None;
+                } else if let Some(more) = g.step(s.ctl.received(), max) {
+                    w.alive += more;
+                    for _ in 0..more {
+                        set.spawn(worker(s.clone(), None));
+                    }
+                } else {
+                    *s.ctl.learned.lock().unwrap() = Some(Learned { conns: g.good, capped: false });
+                    grow = None;
+                }
+            }
         }
     }
     let mut w = s.ctl.work.lock().unwrap();
@@ -391,6 +439,42 @@ async fn ranged(s: &Arc<Shared>, p: Probe, total: u64, max: usize) -> Result<Out
         Some(e) => Err(e),
         None if s.ctl.cancel.is_cancelled() => Ok(Outcome::Paused),
         None => Err(Fail::Net("the download stopped early".into())),
+    }
+}
+
+const GROW: Duration = Duration::from_millis(800);
+
+/// Doubles the connections, sees whether that helped, and stops when it no longer does.
+struct Grow {
+    level: usize,
+    good: usize,
+    best: f64,
+    /// New connections start slowly, so the first stretch after a change isn't measured.
+    settling: bool,
+    bytes: u64,
+    since: Instant,
+}
+
+impl Grow {
+    /// How many connections to add now. None once more no longer helps.
+    fn step(&mut self, received: u64, max: usize) -> Option<usize> {
+        let rate = received.saturating_sub(self.bytes) as f64 / self.since.elapsed().as_secs_f64().max(0.001);
+        (self.bytes, self.since) = (received, Instant::now());
+        if self.settling {
+            self.settling = false;
+            return Some(0);
+        }
+        if rate <= self.best * 1.15 {
+            return None;
+        }
+        (self.best, self.good) = (rate, self.level);
+        let more = max.min(self.level * 2) - self.level;
+        if more == 0 {
+            return None;
+        }
+        self.level += more;
+        self.settling = true;
+        Some(more)
     }
 }
 
@@ -464,6 +548,8 @@ async fn worker(s: Arc<Shared>, mut first: Option<(usize, Response)>) {
             if give_up {
                 if w.alive == 1 {
                     w.fatal = Some(e);
+                } else if matches!(e, Fail::Http(_)) {
+                    s.ctl.refused.store(true, Relaxed);
                 }
                 w.alive -= 1;
                 return;

@@ -17,7 +17,7 @@ async function enabled() {
 
 async function handOff(url, extra) {
   // The site's own cookies, so files behind a login work. They go only to the app on this computer.
-  const cookies = await chrome.cookies.getAll({ url });
+  const cookies = /^magnet:/i.test(url) ? [] : await chrome.cookies.getAll({ url });
   return call("/add", {
     url,
     cookies: cookies.map((c) => `${c.name}=${c.value}`).join("; "),
@@ -53,7 +53,7 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 });
 
 // Videos each tab has loaded, so the popup can offer them. Kept only until the browser closes.
-const STREAM = /mpegurl/i, FILE = /^video\/(mp4|webm|quicktime|x-m4v)/i;
+const STREAM = /mpegurl|dash\+xml/i, FILE = /^video\/(mp4|webm|quicktime|x-m4v)/i;
 let turn = Promise.resolve(); // One change at a time, or two videos at once could lose one
 function change(tab, edit) {
   const key = `tab${tab}`;
@@ -71,7 +71,7 @@ chrome.webRequest.onResponseStarted.addListener((d) => {
   const head = (n) => d.responseHeaders?.find((h) => h.name.toLowerCase() === n)?.value || "";
   const path = new URL(d.url).pathname, type = head("content-type");
   let kind;
-  if (STREAM.test(type) || /\.m3u8$/i.test(path)) kind = "stream";
+  if (STREAM.test(type) || /\.(m3u8|mpd)$/i.test(path)) kind = "stream";
   // A page fetches the pieces of a stream itself; only the player asks for a whole file.
   else if (d.type === "media" && (FILE.test(type) || /\.(mp4|webm|m4v|mov)$/i.test(path))) kind = "file";
   else return;
@@ -85,7 +85,7 @@ chrome.webRequest.onBeforeRequest.addListener((d) => { change(d.tabId, (l) => (l
 chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove(`tab${id}`));
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({ id: "link", title: "Download with sofastdm", contexts: ["link", "image", "video", "audio"] });
+  chrome.contextMenus.create({ id: "link", title: "Download with sofastdm", contexts: ["link", "image", "video", "audio"], targetUrlPatterns: ["http://*/*", "https://*/*", "magnet:*"] });
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {

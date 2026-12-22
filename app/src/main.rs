@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
-use sofastdm_core::{bridge, manager::*, mcp, share};
+mod toast;
+
+use sofastdm_core::{bridge, log, manager::*, mcp, share, update};
 use serde::Serialize;
 use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
@@ -10,6 +12,10 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager as _, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 type M<'a> = State<'a, Arc<Manager>>;
+/// The newer version found, waiting for the user to accept it.
+#[derive(Default)]
+struct Found(std::sync::Mutex<Option<update::Update>>);
+struct Folder(PathBuf);
 /// Why the Chrome extension can't reach the app, if it can't.
 struct BridgeError(Option<String>);
 
@@ -103,9 +109,13 @@ fn finished(m: &Manager, id: u64) -> Result<PathBuf, String> {
 
 #[tauri::command]
 fn open_file(m: M, id: u64) -> Result<(), String> {
-    // Opens like a double-click, so Windows' own safety checks still apply.
+    open(&finished(&m, id)?, "Windows has no app to open this file.")
+}
+
+/// Opens like a double-click, so Windows' own safety checks still apply.
+fn open(p: &Path, problem: &str) -> Result<(), String> {
     let wide = |s: &Path| s.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (verb, path) = (wide(Path::new("open")), wide(&finished(&m, id)?));
+    let (verb, path) = (wide(Path::new("open")), wide(p));
     let r = unsafe {
         windows_sys::Win32::UI::Shell::ShellExecuteW(
             std::ptr::null_mut(),
@@ -116,7 +126,7 @@ fn open_file(m: M, id: u64) -> Result<(), String> {
             windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
         )
     };
-    if r as isize > 32 { Ok(()) } else { Err("Windows has no app to open this file.".into()) }
+    if r as isize > 32 { Ok(()) } else { Err(problem.into()) }
 }
 #[tauri::command]
 fn show_in_folder(m: M, id: u64) -> Result<(), String> {
@@ -151,13 +161,72 @@ async fn delete_file(m: M<'_>, id: u64) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn send_to_phone(m: M<'_>, s: State<'_, share::Share>, id: u64) -> Result<share::Link, String> {
+async fn send_to_phone(m: M<'_>, s: State<'_, Arc<share::Share>>, id: u64) -> Result<share::Link, String> {
     let p = finished(&m, id)?;
     s.offer(p).await
 }
 #[tauri::command]
-fn phone_progress(s: State<share::Share>, code: String) -> Option<share::Progress> {
+fn phone_progress(s: State<Arc<share::Share>>, code: String) -> Option<share::Progress> {
     s.progress(&code)
+}
+
+#[tauri::command]
+async fn pick_torrent(m: M<'_>) -> Result<Option<u64>, String> {
+    match rfd::AsyncFileDialog::new().add_filter("Torrent files", &["torrent"]).pick_file().await {
+        Some(f) => m.add_torrent_file(f.path()).map(Some),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+fn stop_sending(s: State<Arc<share::Share>>, code: String) {
+    s.stop(&code)
+}
+
+/// Answers when there is something new to show, so an idle window costs nothing.
+#[tauri::command]
+async fn changed(m: M<'_>, seen: u64) -> Result<u64, String> {
+    Ok(m.wait_change(seen).await)
+}
+
+#[tauri::command]
+fn log_text() -> String {
+    log::tail(500)
+}
+#[tauri::command]
+fn open_logs() -> Result<(), String> {
+    open(log::dir().ok_or("There is no log yet.")?, "Windows could not open the folder.")
+}
+
+/// The newer version's number, if there is one.
+#[tauri::command]
+async fn check_update(m: M<'_>, f: State<'_, Found>) -> Result<Option<String>, String> {
+    if !m.settings().check_updates {
+        return Ok(None);
+    }
+    let feed = std::env::var("SOFASTDM_UPDATES").unwrap_or_else(|_| update::FEED.into());
+    match update::check(m.client(), &feed, env!("CARGO_PKG_VERSION")).await {
+        Ok(u) => {
+            let v = u.as_ref().map(|u| u.version.clone());
+            if let Some(v) = &v {
+                log::line(format!("version {v} is available"));
+            }
+            *f.0.lock().unwrap() = u;
+            Ok(v)
+        }
+        Err(e) => {
+            log::line(format!("could not check for updates: {e}"));
+            Ok(None)
+        }
+    }
+}
+/// Fetches the new setup and opens it. The setup closes this copy itself, saving running downloads.
+#[tauri::command]
+async fn install_update(m: M<'_>, f: State<'_, Found>, d: State<'_, Folder>) -> Result<(), String> {
+    let u = f.0.lock().unwrap().clone().ok_or("There is no update to install.")?;
+    let p = update::fetch(m.client(), &u, &d.0.join("update")).await?;
+    log::line(format!("opening the setup for version {}", u.version));
+    open(&p, "The setup could not be opened.")
 }
 
 fn autostart() -> bool {
@@ -194,13 +263,44 @@ fn show(app: &AppHandle) {
     }
 }
 
-/// Keeps the laptop awake while something is downloading. The screen may still turn off.
-fn stay_awake(m: Arc<Manager>) {
+/// Brings the window on top without taking the keyboard from what the user is typing in.
+fn peek(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if w.is_minimized().unwrap_or(false) {
+            let _ = w.unminimize();
+        }
+        if !w.is_visible().unwrap_or(false) {
+            let _ = w.show();
+        }
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_always_on_top(false);
+    }
+}
+
+fn announce(app: &AppHandle, m: &Manager, e: Event) {
+    let s = m.settings();
+    if s.popup && matches!(e, Event::Started { .. }) {
+        peek(app);
+    }
+    if s.notify {
+        let (title, text, sound) = match e {
+            Event::Started { name } => ("Download started", name, false),
+            Event::Done { name } => ("Download finished", name, true),
+            Event::Failed { name, why } => ("Download failed", format!("{name}: {why}"), true),
+        };
+        let app = app.clone();
+        // Windows can take a moment, and the download shouldn't wait for it.
+        std::thread::spawn(move || toast::show(title, &text, sound, move || show(&app)));
+    }
+}
+
+/// Keeps the laptop awake while something is downloading or going to a phone. The screen may still turn off.
+fn stay_awake(m: Arc<Manager>, share: Arc<share::Share>) {
     use windows_sys::Win32::System::Power::*;
     std::thread::spawn(move || {
         let mut on = false;
         loop {
-            let want = m.active_count() > 0;
+            let want = m.active_count() > 0 || share.sending();
             if want != on {
                 unsafe { SetThreadExecutionState(if want { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
                 on = want;
@@ -242,6 +342,13 @@ fn main() {
             }
         });
     }
+    // A magnet link or .torrent file that Windows asked this app to open.
+    let what = std::env::args().skip(1).find(|a| !a.starts_with("--"));
+    if let Some(w) = &what {
+        if tauri::async_runtime::block_on(bridge::ask_to_open(port, w)) {
+            return;
+        }
+    }
     let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)));
     if listener.is_err() && tauri::async_runtime::block_on(bridge::ask_running(port, "show")) {
         return; // Already running: that copy is now in front.
@@ -253,18 +360,34 @@ fn main() {
         dir
     });
 
+    log::start(dir.join("logs"));
+    log::line(format!("sofastdm {} opened", env!("CARGO_PKG_VERSION")));
+
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             add, snapshot, pause, resume, remove, pause_all, resume_all, clear_done, get_settings, set_settings, pick_folder,
-            open_file, show_in_folder, send_to_phone, phone_progress, delete_file, ai_setup, version
+            open_file, show_in_folder, send_to_phone, phone_progress, delete_file, ai_setup, version, stop_sending, pick_torrent, changed, log_text, open_logs, check_update, install_update
         ])
         .setup(move |app| {
             let rt = tauri::async_runtime::block_on(async { tokio::runtime::Handle::current() });
             let m = Manager::open(dir.join("downloads.json"), rt);
-            stay_awake(m.clone());
+            let sharing = Arc::new(share::Share::default());
+            stay_awake(m.clone(), sharing.clone());
             app.manage(m.clone());
-            app.manage(share::Share::default());
+            app.manage(sharing);
+            app.manage(Found::default());
+            app.manage(Folder(dir.clone()));
+            toast::register(&dir);
+            let (h, weak) = (app.handle().clone(), Arc::downgrade(&m));
+            m.listen(move |e| {
+                if let Some(m) = weak.upgrade() {
+                    announce(&h, &m, e);
+                }
+            });
 
+            if let Some(Err(e)) = what.map(|w| bridge::open_link(&m, &w)) {
+                log::line(e);
+            }
             let error = match listener {
                 Ok(l) => {
                     let (h, q) = (app.handle().clone(), app.handle().clone());
@@ -275,6 +398,9 @@ fn main() {
                 }
                 Err(e) => Some(format!("Port {port} is in use by another program: {e}")),
             };
+            if let Some(e) = &error {
+                log::line(e);
+            }
             app.manage(BridgeError(error));
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -306,6 +432,13 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, e| {
+            if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = e {
+                for p in paths.iter().filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("torrent"))) {
+                    if let Err(e) = w.state::<Arc<Manager>>().add_torrent_file(p) {
+                        log::line(e);
+                    }
+                }
+            }
             // Closing the window keeps downloads going. Quit from the tray icon.
             if let WindowEvent::CloseRequested { api, .. } = e {
                 api.prevent_close();
@@ -318,6 +451,7 @@ fn main() {
     app.run(|app, e| {
         if let RunEvent::Exit = e {
             app.state::<Arc<Manager>>().shutdown();
+            log::line("closed");
         }
     });
 }

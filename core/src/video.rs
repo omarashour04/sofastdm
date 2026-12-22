@@ -1,7 +1,7 @@
-//! Videos that sites stream in pieces (HLS): lists the qualities, fetches the pieces over
+//! Videos that sites stream in pieces (HLS and DASH): lists the qualities, fetches the pieces over
 //! several connections and joins them into one file.
 use crate::engine::{Ctl, Fail, Meta};
-use crate::{limiter::Limiter, mp4, ts};
+use crate::{dash, limiter::Limiter, mp4, ts};
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use reqwest::header::{HeaderMap, COOKIE, RANGE};
 use reqwest::{Client, StatusCode};
@@ -31,14 +31,16 @@ pub struct Choice {
     pub audio: Option<String>,
     /// An estimate, from the length and bitrate.
     pub size: Option<u64>,
+    pub secs: Option<f64>,
 }
 
-fn no(why: &str) -> Fail {
+pub(crate) fn no(why: &str) -> Fail {
     Fail::Video(why.into())
 }
 
 pub fn is_playlist(url: &Url) -> bool {
-    url.path().to_ascii_lowercase().ends_with(".m3u8")
+    let p = url.path().to_ascii_lowercase();
+    p.ends_with(".m3u8") || p.ends_with(".mpd")
 }
 
 /// Login cookies go only to the site they came from, not to other servers a playlist names.
@@ -68,7 +70,7 @@ fn attrs(s: &str) -> HashMap<String, String> {
     out
 }
 
-fn link(base: &Url, s: &str) -> Result<Url, Fail> {
+pub(crate) fn link(base: &Url, s: &str) -> Result<Url, Fail> {
     base.join(s).ok().filter(|u| matches!(u.scheme(), "http" | "https")).ok_or_else(|| no("This video's playlist has an unusable link."))
 }
 
@@ -78,7 +80,7 @@ fn protected(a: &HashMap<String, String>) -> bool {
     method != "NONE" && (method != "AES-128" || format != "identity")
 }
 
-const PROTECTED: &str = "This video is copy-protected, so it can't be saved.";
+pub(crate) const PROTECTED: &str = "This video is copy-protected, so it can't be saved.";
 
 /// The qualities in a master playlist, best first. Empty if `text` is a plain playlist.
 fn variants(text: &str, base: &Url) -> Result<Vec<(Choice, u64)>, Fail> {
@@ -112,7 +114,7 @@ fn variants(text: &str, base: &Url) -> Result<Vec<(Choice, u64)>, Fail> {
             let rate = n("AVERAGE-BANDWIDTH").or(n("BANDWIDTH")).unwrap_or(0);
             let audio = a.get("AUDIO").cloned();
             let label = height.map_or("Sound only or unknown size".into(), |h| format!("{h}p"));
-            found.push((height.unwrap_or(0), plain, rate, Choice { label, url: link(base, l)?.into(), audio, size: None }));
+            found.push((height.unwrap_or(0), plain, rate, Choice { label, url: link(base, l)?.into(), audio, size: None, secs: None }));
         }
     }
     found.sort_by(|a, b| (b.0, b.1, b.2).cmp(&(a.0, a.1, a.2)));
@@ -127,17 +129,18 @@ fn variants(text: &str, base: &Url) -> Result<Vec<(Choice, u64)>, Fail> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Piece {
-    url: Url,
-    range: Option<(u64, u64)>,
-    key: Option<(Url, [u8; 16])>,
+pub(crate) struct Piece {
+    pub url: Url,
+    /// Start and length.
+    pub range: Option<(u64, u64)>,
+    pub key: Option<(Url, [u8; 16])>,
 }
 
 #[derive(Debug, Default)]
-struct List {
-    init: Option<Piece>,
-    pieces: Vec<Piece>,
-    secs: f64,
+pub(crate) struct List {
+    pub init: Option<Piece>,
+    pub pieces: Vec<Piece>,
+    pub secs: f64,
 }
 
 fn parse_iv(s: &str) -> Option<[u8; 16]> {
@@ -224,19 +227,64 @@ fn net(e: reqwest::Error) -> Fail {
 /// Lists the qualities at `url`, best first, or says why the video can't be saved.
 pub async fn look(client: &Client, url: &Url, h: &HeaderMap) -> Result<Vec<Choice>, Fail> {
     let (t, base) = text(client, url, h).await?;
+    if dash::is_manifest(&t) {
+        let reps = dash::parse(&t, &base)?;
+        let sound = best_sound(&reps).map_or(0, |r| r.rate);
+        return Ok(pictures(&reps).into_iter().map(|r| {
+            let mut u = url.clone();
+            // Remembers the choice in the part of the link that is never sent to the site.
+            u.set_fragment(Some(&format!("{PICK}{}", r.id)));
+            Choice {
+                label: if r.height > 0 { format!("{}p", r.height) } else { "Original quality".into() },
+                url: u.into(),
+                audio: None,
+                size: Some(((r.rate + sound) as f64 / 8.0 * r.secs) as u64).filter(|s| *s > 0),
+                secs: Some(r.secs).filter(|s| *s > 0.0),
+            }
+        }).collect());
+    }
     let mut all = variants(&t, &base)?;
     if all.is_empty() {
-        parse_list(&t, &base)?;
-        return Ok(vec![Choice { label: "Original quality".into(), url: url.to_string(), audio: None, size: None }]);
+        let secs = parse_list(&t, &base)?.secs;
+        return Ok(vec![Choice { label: "Original quality".into(), url: url.to_string(), audio: None, size: None, secs: Some(secs) }]);
     }
     // One look inside finds live and protected streams before anything is queued.
     let first = Url::parse(&all[0].0.url).map_err(|_| no("This link isn't a video stream."))?;
     let (t, base) = text(client, &first, &headers_for(h, url, &first)).await?;
     let secs = parse_list(&t, &base)?.secs;
     for (c, rate) in &mut all {
+        c.secs = Some(secs);
         c.size = Some((*rate as f64 / 8.0 * secs) as u64).filter(|s| *s > 0);
     }
     Ok(all.into_iter().map(|c| c.0).collect())
+}
+
+const PICK: &str = "quality=";
+
+/// One picture for each quality, best first.
+fn pictures(all: &[dash::Rep]) -> Vec<&dash::Rep> {
+    let mut v: Vec<_> = all.iter().filter(|r| r.video).collect();
+    v.sort_by_key(|r| std::cmp::Reverse((r.height, r.codecs.is_empty() || r.codecs.contains("avc"), r.rate)));
+    v.dedup_by_key(|r| r.height);
+    v
+}
+
+fn best_sound(all: &[dash::Rep]) -> Option<&dash::Rep> {
+    all.iter().filter(|r| !r.video).max_by_key(|r| (r.codecs.contains("mp4a"), r.main, std::cmp::Reverse(r.set), r.rate))
+}
+
+async fn dash_list(client: &Client, home: &Url, h: &HeaderMap, r: dash::Rep) -> Result<List, Fail> {
+    let (url, init, index) = match r.source {
+        dash::Source::List(l) => return Ok(l),
+        dash::Source::Index { url, init, index } => (url, init, index),
+    };
+    let bytes = format!("bytes={}-{}", index.0, index.0 + index.1 - 1);
+    let q = client.get(url.clone()).headers(headers_for(h, home, &url)).header(RANGE, bytes).timeout(Duration::from_secs(30));
+    let q = q.send().await.map_err(net)?;
+    if q.status() != StatusCode::PARTIAL_CONTENT {
+        return Err(if q.status().is_success() { no("This site doesn't allow downloading a video in pieces.") } else { Fail::Http(q.status().as_u16()) });
+    }
+    dash::from_index(&q.bytes().await.map_err(net)?, &url, init, index, r.secs)
 }
 
 /// Everything needed to fetch one stream, worked out from its playlists.
@@ -248,6 +296,19 @@ pub struct Plan {
 
 pub async fn plan(client: &Client, url: &Url, v: &Video, h: &HeaderMap) -> Result<Plan, Fail> {
     let (mut t, mut base) = text(client, url, h).await?;
+    if dash::is_manifest(&t) {
+        let mut reps = dash::parse(&t, &base)?;
+        let want = url.fragment().and_then(|f| f.strip_prefix(PICK)).map(|f| percent_encoding::percent_decode_str(f).decode_utf8_lossy().into_owned());
+        let best = pictures(&reps)[0].id.clone();
+        let picture = reps.iter().position(|r| r.video && want.as_ref() == Some(&r.id)).or(reps.iter().position(|r| r.video && r.id == best));
+        let picture = reps.remove(picture.ok_or_else(|| no("This link isn't a video stream."))?);
+        let sound = best_sound(&reps).map(|r| (r.set, r.id.clone()));
+        let mut lists = vec![dash_list(client, url, h, picture).await?];
+        if let Some(r) = sound.and_then(|(set, id)| reps.into_iter().find(|r| !r.video && r.set == set && r.id == id)) {
+            lists.push(dash_list(client, url, h, r).await?);
+        }
+        return Ok(Plan { home: url.clone(), lists, ext: "mp4" });
+    }
     let mut audio = v.audio.clone();
     if let Some((best, _)) = variants(&t, &base)?.into_iter().next() {
         audio = best.audio;

@@ -54,6 +54,7 @@ CloseApplications=no
 [Tasks]
 Name: "desktop"; Description: "Add a desktop shortcut"
 Name: "startmenu"; Description: "Add a Start menu shortcut"
+Name: "torrents"; Description: "Open magnet links and .torrent files with sofastdm"
 Name: "autostart"; Description: "Open sofastdm when the PC starts (it waits next to the clock)"
 
 [Files]
@@ -71,6 +72,16 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#AppKey}"; Flags: uninsdeletevalue
 ; the app's first name: both would open at startup and the old one could win
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "fast-dm"; Flags: deletevalue
+; .torrent files: Windows asks which app to use if there are several
+Root: HKCU; Subkey: "Software\Classes\sofastdm.torrent"; ValueType: string; ValueData: "Torrent file"; Flags: uninsdeletekey; Tasks: torrents
+Root: HKCU; Subkey: "Software\Classes\sofastdm.torrent\shell\open\command"; ValueType: string; ValueData: """{app}\sofastdm.exe"" ""%1"""; Tasks: torrents
+Root: HKCU; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "sofastdm.torrent"; Flags: uninsdeletevalue; Tasks: torrents
+; magnet links: only if no other app has them
+Root: HKCU; Subkey: "Software\Classes\magnet"; ValueType: string; ValueData: "URL:Magnet link"; Flags: uninsdeletekey; Tasks: torrents; Check: MagnetFree
+Root: HKCU; Subkey: "Software\Classes\magnet"; ValueType: string; ValueName: "URL Protocol"; Tasks: torrents; Check: MagnetFree
+Root: HKCU; Subkey: "Software\Classes\magnet\shell\open\command"; ValueType: string; ValueData: """{app}\sofastdm.exe"" ""%1"""; Tasks: torrents; Check: MagnetFree
+; made by the app, for its notifications
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppKey}"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\sofastdm.exe"; Description: "Open sofastdm now"; Flags: postinstall nowait skipifsilent
@@ -80,6 +91,7 @@ Filename: "{app}\sofastdm.exe"; Parameters: "--quit"; Flags: waituntilterminated
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#AppKey}\webview"
+Type: filesandordirs; Name: "{localappdata}\{#AppKey}\update"
 
 [Messages]
 WelcomeLabel1=Welcome to sofastdm
@@ -97,6 +109,20 @@ begin
   k := 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   Result := (RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\' + k, 'pv', v) or
              RegQueryStringValue(HKCU, 'Software\' + k, 'pv', v)) and (v <> '') and (v <> '0.0.0.0');
+end;
+
+{ True if magnet links are unclaimed, or already ours from an earlier setup. Asked once, before anything is written. }
+var
+  MagnetAsked, MagnetIsFree: Boolean;
+function MagnetFree: Boolean;
+var
+  c: String;
+begin
+  if not MagnetAsked then begin
+    MagnetAsked := True;
+    MagnetIsFree := not RegQueryStringValue(HKCR, 'magnet\shell\open\command', '', c) or (c = '') or (Pos('sofastdm.exe', c) > 0);
+  end;
+  Result := MagnetIsFree;
 end;
 
 function InitializeSetup: Boolean;

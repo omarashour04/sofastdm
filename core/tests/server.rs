@@ -27,6 +27,7 @@ fn job(url: &Url, t: &Tmp, conns: usize, ctl: &Arc<Ctl>, rate: u64) -> Job {
         url: url.clone(),
         headers: HeaderMap::new(),
         part: t.0.clone(),
+        start_conns: conns,
         max_conns: conns,
         limiter: Arc::new(Limiter::new(rate)),
         ctl: ctl.clone(),

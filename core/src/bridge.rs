@@ -4,7 +4,7 @@
 //! Origin (which pages can't fake) and a custom header (which pages can't send without
 //! a permission this server never gives).
 use crate::video::{self, Video};
-use crate::{engine, manager::{header_map, Add, Manager, State as Stage}};
+use crate::{engine, torrent, manager::{header_map, Add, Manager, State as Stage}};
 use axum::{extract::State, http::{HeaderMap, StatusCode}, routing::post, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -92,6 +92,31 @@ async fn add_video(State(c): State<Ctx>, h: HeaderMap, Json(r): Json<Handoff>) -
     }
 }
 
+/// A magnet link or .torrent file that Windows opened with sofastdm while it was already running.
+async fn open(State(c): State<Ctx>, h: HeaderMap, Json(b): Json<Value>) -> Reply {
+    if !h.contains_key(HEADER) || h.contains_key("origin") {
+        return refuse(StatusCode::FORBIDDEN, "not allowed");
+    }
+    match open_link(&c.m, b["what"].as_str().unwrap_or("")) {
+        Ok(id) => (StatusCode::OK, Json(json!({ "ok": true, "id": id }))),
+        Err(e) => refuse(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+pub fn open_link(m: &Manager, what: &str) -> Result<u64, String> {
+    if torrent::is_magnet(what) {
+        return m.add(Add { url: what.into(), ..Default::default() });
+    }
+    m.add_torrent_file(std::path::Path::new(what))
+}
+
+/// Hands `what` to the running copy.
+pub async fn ask_to_open(port: u16, what: &str) -> bool {
+    let body = json!({ "what": what }).to_string();
+    let r = engine::client().post(format!("http://127.0.0.1:{port}/open")).header(HEADER, "1").header("content-type", "application/json").body(body).send().await;
+    matches!(r, Ok(r) if r.status().is_success())
+}
+
 /// Accepts a download only after the server really starts sending that file, so the
 /// extension can safely leave anything else to Chrome.
 async fn add(State(c): State<Ctx>, h: HeaderMap, Json(r): Json<Handoff>) -> Reply {
@@ -99,6 +124,12 @@ async fn add(State(c): State<Ctx>, h: HeaderMap, Json(r): Json<Handoff>) -> Repl
         return refuse(StatusCode::FORBIDDEN, "not allowed");
     }
     let headers = r.headers();
+    if torrent::is_magnet(&r.url) {
+        return match c.m.add(Add { url: r.url, ..Default::default() }) {
+            Ok(id) => (StatusCode::OK, Json(json!({ "ok": true, "id": id }))),
+            Err(e) => refuse(StatusCode::BAD_REQUEST, &e),
+        };
+    }
     let url = match r.link() {
         Ok(u) => u,
         Err(e) => return e,
@@ -166,6 +197,10 @@ async fn run_tool(m: &Manager, tool: &str, a: &Value) -> Result<String, String> 
     };
     let look = |u: url::Url| async move { video::look(m.client(), &u, &HeaderMap::new()).await.map_err(|e| e.to_string()) };
     match tool {
+        "download" if a["url"].as_str().is_some_and(torrent::is_magnet) => {
+            let id = m.add(Add { url: a["url"].as_str().unwrap().into(), ..Default::default() })?;
+            Ok(format!("Added the torrent to sofastdm as download {id}. Files are saved in {}.", m.settings().dir.display()))
+        }
         "download" => {
             let mut url = link()?;
             let name = a["name"].as_str().filter(|n| !n.trim().is_empty()).map(String::from);
@@ -238,7 +273,7 @@ pub async fn use_tool(port: u16, body: &Value) -> Option<Result<String, String>>
 
 pub async fn serve(l: tokio::net::TcpListener, m: Arc<Manager>, extension_id: &str, on_show: Hook, on_quit: Hook) {
     let ctx = Ctx { m, origin: format!("chrome-extension://{extension_id}").into(), show: on_show, quit: on_quit };
-    let app = Router::new().route("/add", post(add)).route("/look", post(look)).route("/video", post(add_video)).route("/tool", post(tool)).route("/ping", post(ping)).route("/show", post(show)).route("/quit", post(quit)).with_state(ctx);
+    let app = Router::new().route("/add", post(add)).route("/look", post(look)).route("/video", post(add_video)).route("/tool", post(tool)).route("/open", post(open)).route("/ping", post(ping)).route("/show", post(show)).route("/quit", post(quit)).with_state(ctx);
     let _ = axum::serve(l, app).await;
 }
 

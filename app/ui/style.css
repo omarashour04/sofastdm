@@ -42,6 +42,7 @@ header { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items:
 .logo { image-rendering: pixelated; }
 header :focus-visible { outline-color: #fff; }
 header #links, header #when { color: var(--ink); border-color: var(--edge); }
+#torrentFile { color: var(--ink); }
 #add { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: start; }
 #links { resize: none; font-size: 16px; padding: 11px 14px; max-height: 180px; width: 100%; }
 #go { padding: 12px 22px; font-size: 16px; }
@@ -99,6 +100,10 @@ dialog h2 { font-size: 22px; margin-bottom: 14px; }
 #ai { padding: 8px 0; }
 #ai summary { cursor: pointer; }
 #ai p { margin: 8px 0; color: var(--soft); }
+#update { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+#update[hidden] { display: none; }
+#logs { width: min(820px, 94vw); }
+#logText { width: 100%; resize: vertical; font: 12px/1.6 Consolas, monospace; }
 #aiText { width: 100%; resize: none; font: 12px/1.5 Consolas, monospace; margin-bottom: 8px; }
 #confirmText { overflow-wrap: anywhere; }
 
@@ -107,8 +112,8 @@ dialog h2 { font-size: 22px; margin-bottom: 14px; }
   footer { gap: 2px; flex-wrap: wrap; }
   .limit { margin-right: auto; }
   .by { order: 1; flex-basis: 100%; padding-top: 6px; }
-  footer .quiet { padding: 7px 6px; }
-  #total { min-width: 112px; }
+  footer .quiet { padding: 7px 5px; }
+  #total { min-width: 84px; }
   header .logo { width: 48px; height: 48px; }
   header { gap: 12px; }
   .limit select { padding: 5px 4px; }

@@ -61,7 +61,7 @@ async fn stream_pauses_restarts_and_joins() {
 
     let open = || {
         let m = Manager::open(dir.join("state.json"), Handle::current());
-        m.set_settings(Settings { dir: dir.join("dl"), conns: 4, ..m.settings() }).unwrap();
+        m.set_settings(Settings { dir: dir.join("dl"), conns: 4, auto_conns: false, ..m.settings() }).unwrap();
         m
     };
     let headers = vec![("cookie".to_string(), "a=b".to_string())];
