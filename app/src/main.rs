@@ -79,6 +79,11 @@ fn set_settings(m: M, settings: Settings, autostart: bool) -> Result<(), String>
     set_autostart(autostart).map_err(|e| format!("Could not change the Windows startup setting: {e}"))
 }
 
+#[tauri::command]
+fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 /// The settings most AI apps take to connect a tool like this one.
 #[tauri::command]
 fn ai_setup() -> Result<String, String> {
@@ -251,7 +256,7 @@ fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             add, snapshot, pause, resume, remove, pause_all, resume_all, clear_done, get_settings, set_settings, pick_folder,
-            open_file, show_in_folder, send_to_phone, phone_progress, delete_file, ai_setup
+            open_file, show_in_folder, send_to_phone, phone_progress, delete_file, ai_setup, version
         ])
         .setup(move |app| {
             let rt = tauri::async_runtime::block_on(async { tokio::runtime::Handle::current() });

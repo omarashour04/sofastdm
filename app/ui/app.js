@@ -268,6 +268,7 @@ $("openSettings").onclick = () => {
   $("settingsError").hidden = true;
   $("settings").showModal();
 };
+invoke("version").then((v) => { $("version").textContent = `sofastdm ${v}`; });
 $("ai").ontoggle = async () => {
   if ($("ai").open) $("aiText").value = await invoke("ai_setup");
 };
