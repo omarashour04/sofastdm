@@ -4250,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "sofastdm"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dirs",
  "rfd",
@@ -4267,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "sofastdm-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes",
  "axum",
