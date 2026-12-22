@@ -13,11 +13,14 @@ pub const PORT: u16 = 47616;
 /// Keeps the app's first name, so an extension that hasn't been reloaded still works.
 const HEADER: &str = "x-fast-dm";
 
+pub type Hook = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone)]
 struct Ctx {
     m: Arc<Manager>,
     origin: Arc<str>,
-    show: Arc<dyn Fn() + Send + Sync>,
+    show: Hook,
+    quit: Hook,
 }
 
 type Reply = (StatusCode, Json<Value>);
@@ -90,14 +93,23 @@ async fn show(State(c): State<Ctx>, h: HeaderMap) -> Reply {
     (StatusCode::OK, Json(json!({ "ok": true, "app": "sofastdm" })))
 }
 
-pub async fn serve(l: tokio::net::TcpListener, m: Arc<Manager>, extension_id: &str, on_show: Arc<dyn Fn() + Send + Sync>) {
-    let ctx = Ctx { m, origin: format!("chrome-extension://{extension_id}").into(), show: on_show };
-    let app = Router::new().route("/add", post(add)).route("/ping", post(ping)).route("/show", post(show)).with_state(ctx);
+/// Used by the setup program, which can't replace the app while it runs. Never for the browser.
+async fn quit(State(c): State<Ctx>, h: HeaderMap) -> Reply {
+    if !h.contains_key(HEADER) || h.contains_key("origin") {
+        return refuse(StatusCode::FORBIDDEN, "not allowed");
+    }
+    (c.quit)();
+    (StatusCode::OK, Json(json!({ "ok": true })))
+}
+
+pub async fn serve(l: tokio::net::TcpListener, m: Arc<Manager>, extension_id: &str, on_show: Hook, on_quit: Hook) {
+    let ctx = Ctx { m, origin: format!("chrome-extension://{extension_id}").into(), show: on_show, quit: on_quit };
+    let app = Router::new().route("/add", post(add)).route("/ping", post(ping)).route("/show", post(show)).route("/quit", post(quit)).with_state(ctx);
     let _ = axum::serve(l, app).await;
 }
 
-/// Asks an already running copy to come to the front.
-pub async fn show_existing(port: u16) -> bool {
-    let r = engine::client().post(format!("http://127.0.0.1:{port}/show")).header(HEADER, "1").send().await;
+/// Asks an already running copy to "show" itself or to "quit".
+pub async fn ask_running(port: u16, what: &str) -> bool {
+    let r = engine::client().post(format!("http://127.0.0.1:{port}/{what}")).header(HEADER, "1").send().await;
     matches!(r, Ok(r) if r.status().is_success())
 }

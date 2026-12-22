@@ -1,4 +1,5 @@
 target/
+dist/
 /sofastdm.exe
 /fast-dm*.exe
 # Personal notes for this machine

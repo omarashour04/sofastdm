@@ -165,12 +165,30 @@ fn stay_awake(m: Arc<Manager>) {
     });
 }
 
+/// `--quit`: closes the running copy and waits until it has saved everything. For the setup program.
+fn quit_running(port: u16) {
+    if !tauri::async_runtime::block_on(bridge::ask_running(port, "quit")) {
+        return;
+    }
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            // The port closes just before the program does.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            return;
+        }
+    }
+}
+
 fn main() {
     let hidden = std::env::args().any(|a| a == "--hidden");
     // SOFASTDM_PORT and SOFASTDM_DATA let tests run beside the real app, without touching its list.
     let port = std::env::var("SOFASTDM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(bridge::PORT);
+    if std::env::args().any(|a| a == "--quit") {
+        return quit_running(port);
+    }
     let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)));
-    if listener.is_err() && tauri::async_runtime::block_on(bridge::show_existing(port)) {
+    if listener.is_err() && tauri::async_runtime::block_on(bridge::ask_running(port, "show")) {
         return; // Already running: that copy is now in front.
     }
     let dir = std::env::var_os("SOFASTDM_DATA").map(PathBuf::from).unwrap_or_else(|| {
@@ -193,9 +211,9 @@ fn main() {
 
             let error = match listener {
                 Ok(l) => {
-                    let h = app.handle().clone();
+                    let (h, q) = (app.handle().clone(), app.handle().clone());
                     tauri::async_runtime::spawn(async move {
-                        bridge::serve(l, m, EXTENSION_ID.trim(), Arc::new(move || show(&h))).await
+                        bridge::serve(l, m, EXTENSION_ID.trim(), Arc::new(move || show(&h)), Arc::new(move || q.exit(0))).await
                     });
                     None
                 }

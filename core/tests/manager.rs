@@ -138,8 +138,9 @@ async fn browser_handoff() {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let shown = Arc::new(AtomicUsize::new(0));
-    let (m2, s2) = (m.clone(), shown.clone());
-    tokio::spawn(async move { bridge::serve(l, m2, EXT, Arc::new(move || { s2.fetch_add(1, SeqCst); })).await });
+    let quits = Arc::new(AtomicUsize::new(0));
+    let (m2, s2, q2) = (m.clone(), shown.clone(), quits.clone());
+    tokio::spawn(async move { bridge::serve(l, m2, EXT, Arc::new(move || { s2.fetch_add(1, SeqCst); }), Arc::new(move || { q2.fetch_add(1, SeqCst); })).await });
 
     let post = |path: &str, origin: Option<&str>, header: bool, body: serde_json::Value| {
         let mut r = reqwest::Client::new()
@@ -174,8 +175,15 @@ async fn browser_handoff() {
     until("done", || view(&m, id).state == State::Done).await;
     assert!(std::fs::read(dir.0.join("dl/Documents/Report.pdf")).unwrap() == d);
     assert_eq!(site.cookies_seen.load(SeqCst), site.hits.load(SeqCst));
-    assert!(bridge::show_existing(port).await);
+    assert!(bridge::ask_running(port, "show").await);
     assert_eq!(shown.load(SeqCst), 1);
+    for o in ["https://evil.example", good.as_str()] {
+        assert_eq!(post("/quit", Some(o), true, serde_json::json!({})).await, 403);
+    }
+    assert_eq!(post("/quit", None, false, serde_json::json!({})).await, 403);
+    assert_eq!(quits.load(SeqCst), 0);
+    assert!(bridge::ask_running(port, "quit").await);
+    assert_eq!(quits.load(SeqCst), 1);
 }
 
 #[test]
