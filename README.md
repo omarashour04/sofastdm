@@ -51,3 +51,5 @@ Set `SOFASTDM_DATA` to a folder and `SOFASTDM_PORT` to a free port to run a seco
 ## License
 
 MIT, see `LICENSE`.
+
+<sub>By Whobuiltdis.</sub>

@@ -5,18 +5,22 @@
 #ifndef Exe
   #error Run build-setup.ps1 instead of compiling this file directly
 #endif
+; A trial build (/DAppKey=sofastdm-trial) installs beside the real app without touching it
+#ifndef AppKey
+  #define AppKey "sofastdm"
+#endif
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
 
 [Setup]
-AppId=sofastdm
+AppId={#AppKey}
 AppName=sofastdm
 AppVersion={#AppVersion}
 AppVerName=sofastdm {#AppVersion}
-AppPublisher=sofastdm
+AppPublisher=Whobuiltdis
 AppPublisherURL=https://github.com/omarashour04/sofastdm
-DefaultDirName={autopf}\sofastdm
+DefaultDirName={autopf}\{#AppKey}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
@@ -26,11 +30,22 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir=..\dist
-OutputBaseFilename=sofastdm-Setup-{#AppVersion}
+OutputBaseFilename={#AppKey}-Setup-{#AppVersion}
 SetupIconFile=..\app\icons\icon.ico
 UninstallDisplayIcon={app}\sofastdm.exe
-UninstallDisplayName=sofastdm
-WizardStyle=modern
+UninstallDisplayName={#AppKey}
+; the app's look: cream or plum, whichever Windows is set to, with the mascot's sunset
+WizardStyle=modern dynamic windows11 hidebevels
+WizardSizePercent=120,120
+WizardBackColor=#fffaf2
+WizardBackColorDynamicDark=#2b1438
+WizardBackImageFile=art\back-light.png
+WizardBackImageFileDynamicDark=art\back-dark.png
+WizardBackImageOpacity=255
+WizardImageFile=art\side-*.png
+WizardImageFileDynamicDark=art\side-*.png
+WizardSmallImageFile=art\logo-*.png
+WizardSmallImageFileDynamicDark=art\logo-*.png
 Compression=lzma2/max
 SolidCompression=yes
 ; the app is closed by --quit below, which saves running downloads first
@@ -47,13 +62,13 @@ Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autodesktop}\sofastdm"; Filename: "{app}\sofastdm.exe"; Tasks: desktop
-Name: "{autoprograms}\sofastdm"; Filename: "{app}\sofastdm.exe"; Tasks: startmenu
+Name: "{autodesktop}\{#AppKey}"; Filename: "{app}\sofastdm.exe"; Tasks: desktop
+Name: "{autoprograms}\{#AppKey}"; Filename: "{app}\sofastdm.exe"; Tasks: startmenu
 
 [Registry]
 ; the same entry as "Start with Windows" in the app's settings, so either one can turn it off
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "sofastdm"; ValueData: """{app}\sofastdm.exe"" --hidden"; Tasks: autostart
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "sofastdm"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppKey}"; ValueData: """{app}\sofastdm.exe"" --hidden"; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#AppKey}"; Flags: uninsdeletevalue
 ; the app's first name: both would open at startup and the old one could win
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "fast-dm"; Flags: deletevalue
 
@@ -64,10 +79,13 @@ Filename: "{app}\sofastdm.exe"; Description: "Open sofastdm now"; Flags: postins
 Filename: "{app}\sofastdm.exe"; Parameters: "--quit"; Flags: waituntilterminated; RunOnceId: "QuitApp"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\sofastdm\webview"
+Type: filesandordirs; Name: "{localappdata}\{#AppKey}\webview"
 
 [Messages]
+WelcomeLabel1=Welcome to sofastdm
 WelcomeLabel2=This installs sofastdm, a fast download manager, on this PC.%n%nIf it is already installed, this updates it. Your download list is kept, and running downloads continue afterwards.
+FinishedHeadingLabel=sofastdm is ready
+FinishedLabel=Paste a link into sofastdm, or click a download in Chrome.%n%nClosing its window keeps downloads going. To quit, right-click its icon next to the clock.
 UninstalledAll=sofastdm was removed. Your downloaded files and download list were kept.%n%nYou can also remove its extension in chrome://extensions.
 
 [Code]
@@ -99,11 +117,128 @@ begin
   if FileExists(exe) then Exec(exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, code);
 end;
 
-{ The finished page is built before the folder is known, so fill it in when it shows. }
+{ --- The Chrome page, shown right after installing --- }
+
+var
+  Address, Folder: TNewEdit;
+  ChromePageID: Integer;
+
+procedure CopyFrom(Box: TNewEdit; Button: TObject);
+begin
+  Box.SelectAll;
+  SendMessage(Box.Handle, $0301, 0, 0);  { WM_COPY }
+  TNewButton(Button).Caption := 'Copied';
+end;
+
+procedure CopyAddress(Sender: TObject);
+begin
+  CopyFrom(Address, Sender);
+end;
+
+procedure CopyFolder(Sender: TObject);
+begin
+  CopyFrom(Folder, Sender);
+end;
+
+{ Adds one numbered step and returns where the next one starts. }
+function Step(Page: TWizardPage; Number, Text: String; Top: Integer): Integer;
+var
+  n, t: TNewStaticText;
+begin
+  n := TNewStaticText.Create(Page);
+  n.Parent := Page.Surface;
+  n.Top := Top;
+  n.Font.Name := 'Bahnschrift';
+  n.Font.Size := 14;
+  n.Font.Style := [fsBold];
+  n.Caption := Number;
+
+  t := TNewStaticText.Create(Page);
+  t.Parent := Page.Surface;
+  t.AutoSize := False;
+  t.WordWrap := True;
+  t.Left := ScaleX(28);
+  t.Top := Top + ScaleY(4);
+  t.Width := Page.SurfaceWidth - t.Left;
+  t.Caption := Text;
+  t.AdjustHeight;
+  Result := t.Top + t.Height + ScaleY(8);
+end;
+
+function CopyRow(Page: TWizardPage; Value: String; Top: Integer; Click: TNotifyEvent; var Box: TNewEdit): Integer;
+var
+  b: TNewButton;
+begin
+  b := TNewButton.Create(Page);
+  b.Parent := Page.Surface;
+  b.Caption := 'Copy';
+  b.Width := ScaleX(80);
+  b.Height := ScaleY(25);
+  b.Left := Page.SurfaceWidth - b.Width;
+  b.Top := Top;
+  b.OnClick := Click;
+
+  Box := TNewEdit.Create(Page);
+  Box.Parent := Page.Surface;
+  Box.ReadOnly := True;
+  Box.Text := Value;
+  Box.Left := ScaleX(28);
+  Box.Top := Top + ScaleY(1);
+  Box.Width := b.Left - Box.Left - ScaleX(8);
+  Result := Top + b.Height + ScaleY(12);
+end;
+
+{ The wizard's style picks the text colour unless told not to. }
+procedure WhiteText(L: TNewStaticText);
+begin
+  L.StyleElements := L.StyleElements - [seFont];
+  L.Font.Color := clWhite;
+end;
+
+procedure InitializeWizard;
+var
+  Page: TWizardPage;
+  By: TNewStaticText;
+  y: Integer;
+begin
+  WizardForm.WelcomeLabel1.Font.Name := 'Bahnschrift';
+  WizardForm.WelcomeLabel1.Font.Size := 20;
+  WizardForm.FinishedHeadingLabel.Font.Name := 'Bahnschrift';
+  WizardForm.FinishedHeadingLabel.Font.Size := 20;
+  WizardForm.PageNameLabel.Font.Name := 'Bahnschrift';
+  WizardForm.PageNameLabel.Font.Size := 13;
+  { headings sit on the sunset }
+  WhiteText(WizardForm.WelcomeLabel1);
+  WhiteText(WizardForm.FinishedHeadingLabel);
+  WhiteText(WizardForm.PageNameLabel);
+  WhiteText(WizardForm.PageDescriptionLabel);
+  { the larger heading needs a taller line, in step with the text under it }
+  WizardForm.PageNameLabel.Left := WizardForm.PageDescriptionLabel.Left;
+  WizardForm.PageNameLabel.Top := ScaleY(6);
+  WizardForm.PageNameLabel.Height := ScaleY(24);
+  WizardForm.PageDescriptionLabel.Top := ScaleY(32);
+
+  By := TNewStaticText.Create(WizardForm);
+  By.Parent := WizardForm.WelcomePage;
+  By.Caption := 'by Whobuiltdis';
+  By.Left := WizardForm.WelcomeLabel1.Left;
+  By.Top := WizardForm.WelcomePage.Height - By.Height - ScaleY(16);
+  By.Anchors := [akLeft, akBottom];
+
+  Page := CreateCustomPage(wpInfoAfter, 'Add sofastdm to Chrome',
+    'Do this once, and the files you download in Chrome go to sofastdm.');
+  ChromePageID := Page.ID;
+  y := Step(Page, '1', 'Copy this address, paste it into Chrome''s address bar and press Enter.', 0);
+  y := CopyRow(Page, 'chrome://extensions', y, @CopyAddress, Address);
+  y := Step(Page, '2', 'Turn on Developer mode, at the top right of that page.', y);
+  y := Step(Page, '3', 'Click Load unpacked, at the top left. Paste this folder into the Folder box and click Select Folder.', y);
+  y := CopyRow(Page, '', y, @CopyFolder, Folder);
+  y := Step(Page, '4', 'Done when sofastdm appears in the list. To keep its button in view, click the puzzle piece in Chrome''s toolbar, then the pin.', y);
+  Step(Page, '', 'Using Edge? It works the same way, from edge://extensions.', y);
+end;
+
+{ The install folder isn't known yet when the page is created. }
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpFinished then
-    WizardForm.FinishedLabel.Caption := ExpandConstant('sofastdm is installed.' + #13#10#13#10 +
-      'To send Chrome downloads to it: open chrome://extensions, turn on Developer mode, choose Load unpacked, and pick this folder:' + #13#10#13#10 +
-      '{app}\extension');
+  if CurPageID = ChromePageID then Folder.Text := ExpandConstant('{app}\extension');
 end;
