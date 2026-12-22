@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "sofastdm",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Sends Chrome downloads to the sofastdm app.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtuIaQEbO+Qfh2C6CxsWtfU/sN0vIZHRm7u82mVeLAbv+c7ohl7mRV46CzDqyT9UTk7OAPmlid+2eOI8nurosnzx+omkxHAS7choKpTqlrhex/xkSXr2vlFrCLSfWym+Tzy6XHcpiAYAoNATRYeGYlik1NYrJk8vqkfMXFf+Wk9Som/bCLWNParMa5sHXJbFKMD7LlKxLwBfunfr7C9U3Hn8EC5rYkB7DMfvPBkzfiipu6bEw+JKT9qGdNBJTG/T+KgauA5IR2nXwenZcFwMAzC0uvJKOFB7HIaCAuBezcfFIWeY3aUVjyPXTeUU/w9+8xYzu2D4s9x8D9/jqJ2eUwQIDAQAB",
   "minimum_chrome_version": "116",
@@ -9,7 +9,8 @@
     "downloads",
     "cookies",
     "contextMenus",
-    "storage"
+    "storage",
+    "webRequest"
   ],
   "host_permissions": [
     "http://*/*",

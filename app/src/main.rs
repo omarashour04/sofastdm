@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 
-use sofastdm_core::{bridge, manager::*};
+use sofastdm_core::{bridge, manager::*, mcp, share};
 use serde::Serialize;
 use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
@@ -79,6 +79,14 @@ fn set_settings(m: M, settings: Settings, autostart: bool) -> Result<(), String>
     set_autostart(autostart).map_err(|e| format!("Could not change the Windows startup setting: {e}"))
 }
 
+/// The settings most AI apps take to connect a tool like this one.
+#[tauri::command]
+fn ai_setup() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let v = serde_json::json!({ "mcpServers": { "sofastdm": { "command": exe, "args": ["--mcp"] } } });
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn pick_folder(current: PathBuf) -> Option<PathBuf> {
     rfd::AsyncFileDialog::new().set_directory(current).pick_folder().await.map(|f| f.path().to_path_buf())
@@ -113,6 +121,38 @@ fn show_in_folder(m: M, id: u64) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Moves a finished file to the Recycle Bin and takes it off the list.
+#[tauri::command]
+async fn delete_file(m: M<'_>, id: u64) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::*;
+    // Already gone: only the list entry is left to remove.
+    if let Some(p) = m.finished_path(id).filter(|p| p.exists()) {
+        // The list of files ends with an empty name, hence two zeros.
+        let from: Vec<u16> = p.as_os_str().encode_wide().chain([0, 0]).collect();
+        let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+        op.wFunc = FO_DELETE as _;
+        op.pFrom = from.as_ptr();
+        // Windows still warns if this drive has no Recycle Bin.
+        op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING) as _;
+        let r = unsafe { SHFileOperationW(&mut op) };
+        if r != 0 || op.fAnyOperationsAborted != 0 || p.exists() {
+            return Err(format!("{} could not be deleted. It may be open in another program.", p.file_name().unwrap_or_default().to_string_lossy()));
+        }
+    }
+    m.remove(id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_to_phone(m: M<'_>, s: State<'_, share::Share>, id: u64) -> Result<share::Link, String> {
+    let p = finished(&m, id)?;
+    s.offer(p).await
+}
+#[tauri::command]
+fn phone_progress(s: State<share::Share>, code: String) -> Option<share::Progress> {
+    s.progress(&code)
 }
 
 fn autostart() -> bool {
@@ -187,6 +227,16 @@ fn main() {
     if std::env::args().any(|a| a == "--quit") {
         return quit_running(port);
     }
+    if std::env::args().any(|a| a == "--mcp") {
+        let rt = tauri::async_runtime::block_on(async { tokio::runtime::Handle::current() });
+        return mcp::serve(port, &rt, || {
+            use std::process::Stdio;
+            if let Ok(exe) = std::env::current_exe() {
+                // Kept apart from this process's streams, which carry the AI app's messages.
+                let _ = std::process::Command::new(exe).arg("--hidden").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+            }
+        });
+    }
     let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)));
     if listener.is_err() && tauri::async_runtime::block_on(bridge::ask_running(port, "show")) {
         return; // Already running: that copy is now in front.
@@ -201,13 +251,14 @@ fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             add, snapshot, pause, resume, remove, pause_all, resume_all, clear_done, get_settings, set_settings, pick_folder,
-            open_file, show_in_folder
+            open_file, show_in_folder, send_to_phone, phone_progress, delete_file, ai_setup
         ])
         .setup(move |app| {
             let rt = tauri::async_runtime::block_on(async { tokio::runtime::Handle::current() });
             let m = Manager::open(dir.join("downloads.json"), rt);
             stay_awake(m.clone());
             app.manage(m.clone());
+            app.manage(share::Share::default());
 
             let error = match listener {
                 Ok(l) => {

@@ -15,6 +15,28 @@ A fast download manager for Windows: a Rust desktop app plus a Chrome extension.
 Chrome keeps a download itself when the file is under 1 MB, in an Incognito window, or when sofastdm isn't
 running or can't fetch the file (for example, some downloads that a site creates from a form).
 
+### Videos
+
+Start a video, click the sofastdm button in Chrome, choose a quality and press **Download video**. It saves plain
+video files and streams (HLS), and joins picture and sound into one MP4 without re-encoding.
+
+It can't save YouTube, copy-protected videos (Netflix and similar), live streams that are still running, or sites that
+only use another streaming format (DASH). Save only videos you own or are allowed to keep.
+
+### Send to phone
+
+Press **Send to phone** on a finished download and scan the code. The phone must be on the same network. The link leads
+to that one file and works for 30 minutes. It is plain HTTP, so use it on networks you trust.
+
+### AI apps (MCP)
+
+Claude, Cursor, VS Code and other apps that support MCP can start, list, pause and resume downloads. They can't delete
+anything. Copy the exact settings from **Settings > Let AI apps download with sofastdm**; they look like this:
+
+```json
+{ "mcpServers": { "sofastdm": { "command": "C:\\path\\to\\sofastdm.exe", "args": ["--mcp"] } } }
+```
+
 ## How it is fast
 
 - Each file is split over up to 16 connections (32 at most, in Settings).
@@ -29,7 +51,7 @@ It can't go faster than your internet line. It helps when a server limits the sp
 
 | Folder | What it is |
 |---|---|
-| `core/` | Engine, queue, and the local bridge for the extension. No interface code |
+| `core/` | Engine, queue, video streams, Send to phone, MCP, and the local bridge for the extension. No interface code |
 | `app/` | The window (Tauri; the page is in `app/ui/`) |
 | `setup/` | Setup program (Inno Setup) and the script that builds it |
 | `tools/` | Script that draws the logo and icons |

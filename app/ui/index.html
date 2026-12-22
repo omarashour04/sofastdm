@@ -56,16 +56,38 @@
     <label class="row">Connections per download <input type="number" id="conns" min="1" max="32"></label>
     <label class="row">Speed limit in KB/s, 0 for none <input type="number" id="limitKb" min="0" step="100"></label>
     <label class="check"><input type="checkbox" id="autostart"> Start with Windows, so Chrome downloads always reach sofastdm</label>
+    <details id="ai">
+      <summary>Let AI apps download with sofastdm</summary>
+      <p>For Claude, Cursor, VS Code and other apps that support MCP. Add this to the app's MCP settings, then restart it. It can start, list, pause and resume downloads, but not delete anything.</p>
+      <textarea id="aiText" rows="8" readonly spellcheck="false" aria-label="MCP settings"></textarea>
+      <button type="button" id="aiCopy">Copy</button>
+    </details>
     <p id="settingsError" class="error" role="alert" hidden></p>
     <div class="end"><button value="cancel" class="quiet" formnovalidate>Cancel</button><button class="primary" id="saveSettings" value="save">Save settings</button></div>
   </form>
 </dialog>
 
-<dialog id="confirm">
+<dialog id="confirm" aria-labelledby="confirmTitle">
   <form method="dialog">
-    <h2>Remove this download?</h2>
+    <h2 id="confirmTitle"></h2>
     <p id="confirmText"></p>
-    <div class="end"><button class="quiet" value="no">Keep it</button><button class="danger" value="yes">Remove</button></div>
+    <div class="end"><button class="quiet" value="no">Keep it</button><button class="danger" value="yes" id="confirmYes"></button></div>
+  </form>
+</dialog>
+
+<dialog id="phone" aria-labelledby="pt">
+  <form method="dialog">
+    <h2 id="pt">Send to phone</h2>
+    <div class="scan">
+      <div id="qr"></div>
+      <div>
+        <p id="phoneName"></p>
+        <p>Point your phone's camera at the code, open the link, then tap <b>Download to this phone</b>.</p>
+        <p>The phone must be on the same Wi-Fi as this PC. If Windows asks about network access, choose <b>Allow</b>.</p>
+        <p id="phoneState" role="status"></p>
+      </div>
+    </div>
+    <div class="end"><button class="primary" value="done">Done</button></div>
   </form>
 </dialog>
 

@@ -142,17 +142,47 @@ const ACTIONS = {
   scheduled: [["Start now", "resume"], ["Remove", "remove"]],
   paused: [["Resume", "resume"], ["Remove", "remove"]],
   failed: [["Try again", "resume"], ["Remove", "remove"]],
-  done: [["Open", "open_file"], ["Show in folder", "show_in_folder"], ["Remove from list", "remove"]],
+  done: [["Open", "open_file"], ["Show in folder", "show_in_folder"], ["Send to phone", "send_to_phone"], ["Delete file", "delete_file"], ["Remove from list", "remove"]],
 };
+async function sure(title, text, yes) {
+  $("confirmTitle").textContent = title;
+  $("confirmText").textContent = text;
+  $("confirmYes").textContent = yes;
+  $("confirm").returnValue = "no";
+  $("confirm").showModal();
+  await new Promise((r) => $("confirm").addEventListener("close", r, { once: true }));
+  return $("confirm").returnValue === "yes";
+}
+async function sendToPhone(v) {
+  const r = await call("send_to_phone", { id: v.id });
+  if (!r) return;
+  const n = r.qr.length, NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  const attrs = { viewBox: `-2 -2 ${n + 4} ${n + 4}`, role: "img", "aria-label": `QR code for ${r.url}`, "shape-rendering": "crispEdges" };
+  for (const k in attrs) svg.setAttribute(k, attrs[k]);
+  path.setAttribute("d", r.qr.map((row, y) => [...row].map((c, x) => (c === "1" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join(""));
+  svg.append(path);
+  $("qr").replaceChildren(svg);
+  $("phoneName").textContent = v.name;
+  $("phoneState").textContent = "";
+  $("phone").showModal();
+  const timer = setInterval(async () => {
+    if (!$("phone").open) return clearInterval(timer);
+    const p = await invoke("phone_progress", { code: r.code });
+    $("phoneState").textContent = !p ? "This code has expired. Close this and press Send to phone again."
+      : p.sent && p.sent === p.total && !p.active ? "Sent to your phone."
+      : p.sent ? `Sending, ${Math.floor((p.sent / p.total) * 100)}%` : "";
+  }, 500);
+}
 async function act(cmd, id) {
   const v = last.find((x) => x.id === id);
-  if (cmd === "remove" && v && v.state !== "done" && v.received > 0) {
-    $("confirmText").textContent = `${v.name} is not finished. The ${bytes(v.received)} downloaded so far will be deleted.`;
-    $("confirm").returnValue = "no";
-    $("confirm").showModal();
-    await new Promise((r) => $("confirm").addEventListener("close", r, { once: true }));
-    if ($("confirm").returnValue !== "yes") return;
+  if (cmd === "send_to_phone") {
+    notice("");
+    return sendToPhone(v);
   }
+  if (cmd === "remove" && v && v.state !== "done" && v.received > 0) {
+    if (!(await sure("Remove this download?", `${v.name} is not finished. The ${bytes(v.received)} downloaded so far will be deleted.`, "Remove"))) return;
+  }
+  if (cmd === "delete_file" && !(await sure("Delete this file?", `${v.name} goes to the Recycle Bin and leaves this list.`, "Delete file"))) return;
   notice("");
   await call(cmd, { id });
 }
@@ -237,6 +267,15 @@ $("openSettings").onclick = () => {
   $("autostart").checked = autostart;
   $("settingsError").hidden = true;
   $("settings").showModal();
+};
+$("ai").ontoggle = async () => {
+  if ($("ai").open) $("aiText").value = await invoke("ai_setup");
+};
+$("aiCopy").onclick = () => {
+  $("aiText").select();
+  document.execCommand("copy");
+  $("aiCopy").textContent = "Copied";
+  setTimeout(() => { $("aiCopy").textContent = "Copy"; }, 2000);
 };
 $("pick").onclick = async () => {
   const p = await invoke("pick_folder", { current: $("dir").value });

@@ -1,5 +1,6 @@
 //! The download list: queue, scheduling, settings, and saving it all between runs.
 use crate::engine::{self, can_resume, Ctl, Fail, Job, Meta, Outcome, Probe, Seg};
+use crate::video::{self, Video};
 use crate::{disk, limiter::Limiter, names};
 use base64::{prelude::BASE64_STANDARD as B64, Engine as _};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -41,6 +42,8 @@ struct Item {
     added: u64,
     /// Cookies and similar headers, encrypted with the Windows account.
     secret: Option<String>,
+    /// Set when this is a stream in pieces rather than one file.
+    video: Option<Video>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -102,6 +105,7 @@ pub struct Add {
     pub headers: Vec<(String, String)>,
     pub start_at: Option<u64>,
     pub probe: Option<Probe>,
+    pub video: Option<Video>,
 }
 
 #[derive(Serialize)]
@@ -214,6 +218,7 @@ impl Manager {
         g.data.next_id += 1;
         let id = g.data.next_id;
         let named = a.name.is_some();
+        let video = a.video.or_else(|| video::is_playlist(&url).then(Video::default));
         let name = names::sanitize(&a.name.or_else(|| names::from_url(&url)).unwrap_or_default());
         if let Some(p) = a.probe {
             g.probes.insert(id, p);
@@ -232,6 +237,7 @@ impl Manager {
             start_at: a.start_at,
             added: now(),
             secret,
+            video,
         });
         self.dirty.store(true, SeqCst);
         Ok(id)
@@ -285,7 +291,7 @@ impl Manager {
             a.ctl.cancel.cancel();
             g.removed.insert(id);
         } else if let (Some(d), true) = (&item.dest, item.state != State::Done) {
-            let _ = std::fs::remove_file(names::part_path(d));
+            discard(d);
         }
         self.dirty.store(true, SeqCst);
     }
@@ -406,7 +412,7 @@ impl Manager {
             drop(g);
             if gone && r != Ok(Outcome::Done) {
                 if let Some(d) = ctl.dest.lock().unwrap().take().or(item.dest) {
-                    let _ = std::fs::remove_file(names::part_path(&d));
+                    discard(&d);
                 }
             }
             return;
@@ -438,6 +444,10 @@ impl Manager {
             .and_then(|b| serde_json::from_slice::<Vec<(String, String)>>(&b).ok())
             .map(|h| header_map(&h))
             .unwrap_or_default();
+
+        if let Some(v) = &item.video {
+            return self.attempt_video(item, v, url, headers, ctl, conns).await;
+        }
 
         let have_part = item.dest.as_ref().is_some_and(|d| names::part_path(d).exists());
         if !have_part {
@@ -494,14 +504,55 @@ impl Manager {
         };
         let out = engine::run(job, p).await?;
         if out == Outcome::Done {
-            let fin = finish(&part, &dest).map_err(|e| Fail::Disk(e.to_string()))?;
-            disk::mark_of_the_web(&fin);
-            if let Some(i) = self.inner.lock().unwrap().data.items.iter_mut().find(|i| i.id == item.id) {
-                i.name = file_name(&fin);
-                i.dest = Some(fin);
-            }
+            self.finish_item(item.id, &part, &dest)?;
         }
         Ok(out)
+    }
+
+    fn finish_item(&self, id: u64, part: &Path, dest: &Path) -> Result<(), Fail> {
+        let fin = finish(part, dest).map_err(|e| Fail::Disk(e.to_string()))?;
+        disk::mark_of_the_web(&fin);
+        self.edit(id, |i| {
+            i.name = file_name(&fin);
+            i.dest = Some(fin);
+        });
+        Ok(())
+    }
+
+    fn edit(&self, id: u64, f: impl FnOnce(&mut Item)) {
+        if let Some(i) = self.inner.lock().unwrap().data.items.iter_mut().find(|i| i.id == id) {
+            f(i);
+        }
+        self.dirty.store(true, SeqCst);
+    }
+
+    async fn attempt_video(&self, item: &Item, v: &Video, url: Url, headers: HeaderMap, ctl: &Arc<Ctl>, conns: usize) -> Result<Outcome, Fail> {
+        let plan = tokio::select! {
+            p = video::plan(&self.client, &url, v, &headers) => p?,
+            _ = ctl.cancel.cancelled() => return Ok(Outcome::Paused),
+        };
+        let dest = match item.dest.clone().filter(|d| names::part_path(d).exists()) {
+            Some(d) => d,
+            None => {
+                let stem = item.name.strip_suffix(".m3u8").unwrap_or(&item.name);
+                let name = names::sanitize(&format!("{stem}.{}", plan.ext));
+                let s = self.settings();
+                let dir = if s.sort { s.dir.join(names::category(&name)) } else { s.dir };
+                names::reserve(&dir, &name).map_err(|e| Fail::Disk(e.to_string()))?
+            }
+        };
+        *ctl.dest.lock().unwrap() = Some(dest.clone());
+        self.edit(item.id, |i| {
+            i.name = file_name(&dest);
+            i.dest = Some(dest.clone());
+        });
+        let (part, plan_ext) = (names::part_path(&dest), plan.ext);
+        let run = video::Run { client: self.client.clone(), headers, limiter: self.limiter.clone(), ctl: ctl.clone(), part: part.clone(), conns };
+        let out = video::run(run, plan, |m| self.edit(item.id, |i| i.meta = Some(m))).await?;
+        let Some(ext) = out else { return Ok(Outcome::Paused) };
+        let dest = if ext == plan_ext { dest } else { dest.with_extension(ext) };
+        self.finish_item(item.id, &part, &dest)?;
+        Ok(Outcome::Done)
     }
 
     async fn probe_retry(&self, url: &Url, h: &HeaderMap, start: u64, ctl: &Ctl) -> Result<Option<Probe>, Fail> {
@@ -602,6 +653,13 @@ pub fn adopt_list(old: &Path, new: &Path) -> std::io::Result<bool> {
         std::fs::create_dir_all(d)?;
     }
     std::fs::rename(old, new).map(|_| true)
+}
+
+/// Deletes what an unfinished download left behind.
+fn discard(dest: &Path) {
+    let part = names::part_path(dest);
+    let _ = std::fs::remove_dir_all(video::pieces_dir(&part));
+    let _ = std::fs::remove_file(part);
 }
 
 fn file_name(p: &Path) -> String {

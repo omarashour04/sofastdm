@@ -88,6 +88,18 @@ dialog h2 { font-size: 22px; margin-bottom: 14px; }
 .pick input { min-width: 0; flex: 1; max-width: 260px; }
 .check { display: flex; align-items: baseline; padding: 8px 0; }
 .end { display: flex; justify-content: end; gap: 8px; margin-top: 18px; }
+#phone { width: min(620px, 94vw); }
+.scan { display: grid; grid-template-columns: auto 1fr; gap: 20px; align-items: start; }
+.scan p { margin: 0 0 10px; }
+/* Always dark on white: many phone cameras can't read a reversed code */
+#qr { background: #fff; color: #000; padding: 14px; line-height: 0; }
+#qr svg { width: 210px; height: 210px; }
+#phoneName { font-weight: 600; overflow-wrap: anywhere; }
+#phoneState { color: var(--fill); font-weight: 600; min-height: 1.45em; }
+#ai { padding: 8px 0; }
+#ai summary { cursor: pointer; }
+#ai p { margin: 8px 0; color: var(--soft); }
+#aiText { width: 100%; resize: none; font: 12px/1.5 Consolas, monospace; margin-bottom: 8px; }
 #confirmText { overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
@@ -101,4 +113,11 @@ dialog h2 { font-size: 22px; margin-bottom: 14px; }
   header { gap: 12px; }
   .limit select { padding: 5px 4px; }
   .foot { flex-wrap: wrap; }
+}
+
+/* Five buttons need a line of their own unless the window is wide */
+@media (max-width: 960px) {
+  #done li { grid-template-columns: minmax(0, 1fr); }
+  #done .foot { flex-wrap: wrap; }
+  .info { white-space: nowrap; }
 }

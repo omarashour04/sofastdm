@@ -60,6 +60,14 @@ pub fn mark_of_the_web(path: &Path) {
     let _ = std::fs::write(p, "[ZoneTransfer]\r\nZoneId=3\r\n");
 }
 
+/// 128 unguessable bits.
+pub fn random() -> Option<[u8; 16]> {
+    use windows_sys::Win32::Security::Cryptography::*;
+    let mut b = [0u8; 16];
+    let r = unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    (r == 0).then_some(b)
+}
+
 /// Encrypts with the Windows account, so saved cookies are useless to anyone else.
 pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
     crypt(data, true)

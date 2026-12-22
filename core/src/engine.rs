@@ -29,6 +29,8 @@ pub enum Fail {
     /// The file on the server is no longer the one we started downloading.
     Changed,
     Disk(String),
+    /// A stream that can't be saved, and why.
+    Video(String),
 }
 
 impl fmt::Display for Fail {
@@ -40,12 +42,13 @@ impl fmt::Display for Fail {
             Fail::Http(c) => write!(f, "The server answered with error {c}."),
             Fail::Net(e) => write!(f, "Connection problem: {e}"),
             Fail::Changed => write!(f, "The file changed on the server during the download."),
+            Fail::Video(e) => write!(f, "{e}"),
             Fail::Disk(e) => write!(f, "Could not write to disk: {e}"),
         }
     }
 }
 
-fn net(e: reqwest::Error) -> Fail {
+pub(crate) fn net(e: reqwest::Error) -> Fail {
     // The innermost cause is the useful part; the outer text repeats the URL.
     let mut src: &dyn std::error::Error = &e;
     while let Some(s) = src.source() {
@@ -226,6 +229,19 @@ impl Ctl {
 
     pub fn received(&self) -> u64 {
         self.received.load(Relaxed)
+    }
+
+    pub(crate) fn count(&self, n: i64) {
+        // Adding a negative number wraps around to a subtraction.
+        self.received.fetch_add(n as u64, Relaxed);
+    }
+
+    pub(crate) fn set_received(&self, n: u64) {
+        self.received.store(n, Relaxed);
+    }
+
+    pub(crate) fn set_conns(&self, n: usize) {
+        self.conns.store(n, Relaxed);
     }
 
     /// Connections currently receiving data.

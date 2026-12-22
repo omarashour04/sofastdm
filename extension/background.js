@@ -52,6 +52,38 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   return true;
 });
 
+// Videos each tab has loaded, so the popup can offer them. Kept only until the browser closes.
+const STREAM = /mpegurl/i, FILE = /^video\/(mp4|webm|quicktime|x-m4v)/i;
+let turn = Promise.resolve(); // One change at a time, or two videos at once could lose one
+function change(tab, edit) {
+  const key = `tab${tab}`;
+  turn = turn.then(async () => {
+    const old = (await chrome.storage.session.get(key))[key] || [];
+    const list = edit(old);
+    if (list === old) return;
+    await chrome.storage.session.set({ [key]: list });
+    await chrome.action.setBadgeBackgroundColor({ tabId: tab, color: "#0f8f86" });
+    await chrome.action.setBadgeText({ tabId: tab, text: list.length ? "▶" : "" });
+  }).catch(() => {}); // The tab may be gone
+}
+chrome.webRequest.onResponseStarted.addListener((d) => {
+  if (d.tabId < 0 || d.statusCode >= 400) return;
+  const head = (n) => d.responseHeaders?.find((h) => h.name.toLowerCase() === n)?.value || "";
+  const path = new URL(d.url).pathname, type = head("content-type");
+  let kind;
+  if (STREAM.test(type) || /\.m3u8$/i.test(path)) kind = "stream";
+  // A page fetches the pieces of a stream itself; only the player asks for a whole file.
+  else if (d.type === "media" && (FILE.test(type) || /\.(mp4|webm|m4v|mov)$/i.test(path))) kind = "file";
+  else return;
+  const size = Number(head("content-range").split("/")[1] || head("content-length")) || 0;
+  if (kind === "file" && size && size < 300 * 1024) return; // Tiny looping previews
+  const found = { kind, url: d.url, size, type, referrer: d.documentUrl || (d.initiator ? d.initiator + "/" : "") };
+  change(d.tabId, (l) => (l.some((v) => v.url === d.url) ? l : [found, ...l].slice(0, 12)));
+}, { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other"] }, ["responseHeaders"]);
+chrome.webRequest.onBeforeRequest.addListener((d) => { change(d.tabId, (l) => (l.length ? [] : l)); },
+  { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] });
+chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove(`tab${id}`));
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({ id: "link", title: "Download with sofastdm", contexts: ["link", "image", "video", "audio"] });
 });

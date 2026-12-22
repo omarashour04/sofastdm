@@ -182,6 +182,22 @@ async fn browser_handoff() {
     }
     assert_eq!(post("/quit", None, false, serde_json::json!({})).await, 403);
     assert_eq!(quits.load(SeqCst), 0);
+    // AI apps: no browser gets in, and the answers make sense
+    let list = serde_json::json!({ "tool": "list_downloads", "args": {} });
+    for o in ["https://evil.example", good.as_str(), "null"] {
+        assert_eq!(post("/tool", Some(o), true, list.clone()).await, 403);
+    }
+    assert_eq!(post("/tool", None, false, list.clone()).await, 403);
+    let ask = |v: serde_json::Value| async move { bridge::use_tool(port, &v).await.unwrap() };
+    assert!(ask(list).await.unwrap().contains("Report.pdf"));
+    let r = ask(serde_json::json!({ "tool": "download", "args": { "url": u.join("/ai.zip").unwrap().as_str(), "name": "../../ai.zip" } })).await.unwrap();
+    assert!(r.contains("download 2"), "{r}");
+    assert!(ask(serde_json::json!({ "tool": "pause_download", "args": { "id": 2 } })).await.unwrap().contains("ai.zip"));
+    assert!(ask(serde_json::json!({ "tool": "resume_download", "args": { "id": 2 } })).await.is_ok());
+    until("ai done", || view(&m, 2).state == State::Done).await;
+    assert!(dir.0.join("dl/Archives/ai.zip").exists());
+    assert!(ask(serde_json::json!({ "tool": "download", "args": { "url": "file:///C:/x" } })).await.is_err());
+    assert!(ask(serde_json::json!({ "tool": "pause_download", "args": { "id": 99 } })).await.is_err());
     assert!(bridge::ask_running(port, "quit").await);
     assert_eq!(quits.load(SeqCst), 1);
 }
