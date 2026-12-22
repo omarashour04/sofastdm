@@ -52,6 +52,40 @@ def cell(x, y):
     return tuple(round(p + (q - p) * band) for p, q in zip(TOP, BOTTOM))
 
 
+# Zip's head alone, for the browser toolbar, where the whole hare is too small to read
+HEAD = """
+................
+.KKKK...........
+.KoooKKK........
+..KddoooKK......
+.KKKKKdoooKKK...
+.KoooKKKoooooK..
+..KddooooooooooK
+...KKKooooowKooK
+.....KooooowKooK
+.....KoooooooooK
+.....KoooocccccK
+.....KdoooccccK.
+....KtKKKKKKKK..
+...KtttttttK....
+...KTttttttK....
+...KTttttttK....
+""".split()
+HEAD_INK = {"K": (43, 20, 56), "o": (255, 159, 28), "d": (214, 98, 20), "c": (255, 232, 194), "w": (255, 255, 255), "t": (32, 196, 178), "T": (15, 120, 116)}
+
+
+def head(n):
+    """The toolbar icon at n pixels, a multiple of 16 so every square stays sharp."""
+    k, raw = n // 16, b""
+    bands = [(122, 48, 120), (150, 56, 111), (177, 65, 103), (208, 80, 92)]
+    for j in range(16):
+        row = b"".join((bytes(HEAD_INK.get(HEAD[j][i], bands[j // 4])) + (b"\0" if i in (0, 15) and j in (0, 15) else b"\xff")) * k for i in range(16))
+        raw += (b"\0" + row) * k
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
 def png(n):
     k, raw = (1 if n % GRID == 0 else 6), b""
     for j in range(n):
@@ -142,5 +176,6 @@ if __name__ == "__main__":
     save("setup/art/back-dark.png", backdrop((43, 20, 56), (28, 13, 38), (18, 7, 24)))
     for n in (64, 96, 128):
         save(f"setup/art/logo-{n}.png", png(n))
-    for n in (16, 48, 128):
-        save(f"extension/icon{n}.png", png(n))
+    for n in (16, 32, 48):
+        save(f"extension/icon{n}.png", head(n))
+    save("extension/icon128.png", png(128))
