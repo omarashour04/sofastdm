@@ -1,7 +1,7 @@
 //! Runs the engine against a local server that misbehaves on purpose.
 mod common;
 use common::*;
-use fastdm_core::{engine::*, limiter::Limiter};
+use sofastdm_core::{engine::*, limiter::Limiter};
 use reqwest::header::HeaderMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::SeqCst;
@@ -12,7 +12,7 @@ use url::Url;
 struct Tmp(PathBuf);
 impl Tmp {
     fn new(n: &str) -> Self {
-        Tmp(std::env::temp_dir().join(format!("fastdm-{n}-{}.part", std::process::id())))
+        Tmp(std::env::temp_dir().join(format!("sofastdm-{n}-{}.part", std::process::id())))
     }
 }
 impl Drop for Tmp {
@@ -182,7 +182,7 @@ async fn cookies_do_not_follow_redirects_to_other_sites() {
 }
 
 /// Engine ceiling next to what the disk itself can do.
-/// cargo test --release -p fastdm-core -- --ignored --nocapture raw_speed
+/// cargo test --release -p sofastdm-core -- --ignored --nocapture raw_speed
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn raw_speed() {

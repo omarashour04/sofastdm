@@ -8,8 +8,8 @@ $("on").onchange = () => chrome.storage.local.set({ on: $("on").checked });
 $("show").onclick = () => post("/show").then(() => close());
 post("/ping").then((r) => {
   if (!r.ok) throw 0;
-  $("status").textContent = r.active ? `Connected. ${r.active} downloading now.` : "Connected to fast-dm.";
+  $("status").textContent = r.active ? `Connected. ${r.active} downloading now.` : "Connected to sofastdm.";
   $("show").hidden = false;
 }).catch(() => {
-  $("status").textContent = "The fast-dm app isn't running, so Chrome is downloading files itself. Open the app to use it.";
+  $("status").textContent = "The sofastdm app isn't running, so Chrome is downloading files itself. Open the app to use it.";
 });

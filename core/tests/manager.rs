@@ -1,8 +1,8 @@
 //! Queue, scheduling, sorting, restart and browser hand-off, through the real manager.
 mod common;
 use common::*;
-use fastdm_core::bridge;
-use fastdm_core::manager::*;
+use sofastdm_core::bridge;
+use sofastdm_core::manager::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 struct Dir(PathBuf);
 impl Dir {
     fn new(n: &str) -> Self {
-        let d = std::env::temp_dir().join(format!("fastdm-m-{n}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("sofastdm-m-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Dir(d)
@@ -176,4 +176,18 @@ async fn browser_handoff() {
     assert_eq!(site.cookies_seen.load(SeqCst), site.hits.load(SeqCst));
     assert!(bridge::show_existing(port).await);
     assert_eq!(shown.load(SeqCst), 1);
+}
+
+#[test]
+fn takes_over_the_old_list_once() {
+    let dir = Dir::new("adopt");
+    let (old, new) = (dir.0.join("fast-dm/downloads.json"), dir.0.join("sofastdm/downloads.json"));
+    assert!(!adopt_list(&old, &new).unwrap(), "nothing to take over");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "first").unwrap();
+    assert!(adopt_list(&old, &new).unwrap());
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "first");
+    std::fs::write(&old, "second").unwrap();
+    assert!(!adopt_list(&old, &new).unwrap());
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "first");
 }

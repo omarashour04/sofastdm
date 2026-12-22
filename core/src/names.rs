@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn duplicate_names() {
-        let d = std::env::temp_dir().join(format!("fastdm-names-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("sofastdm-names-{}", std::process::id()));
         assert_eq!(reserve(&d, "a.tar.gz").unwrap(), d.join("a.tar.gz"));
         assert_eq!(reserve(&d, "a.tar.gz").unwrap(), d.join("a (1).tar.gz"));
         std::fs::remove_dir_all(d).unwrap();

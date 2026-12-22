@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>fast-dm</title>
+<title>sofastdm</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <img class="logo" src="logo.png" width="64" height="64" alt="fast-dm">
+  <img class="logo" src="logo.png" width="64" height="64" alt="sofastdm">
   <form id="add">
     <label for="links" class="sr">Links to download</label>
     <textarea id="links" rows="1" spellcheck="false" placeholder="Paste one link, or a whole list"></textarea>
@@ -55,7 +55,7 @@
     <label class="row">Downloads at the same time <input type="number" id="maxActive" min="1" max="20"></label>
     <label class="row">Connections per download <input type="number" id="conns" min="1" max="32"></label>
     <label class="row">Speed limit in KB/s, 0 for none <input type="number" id="limitKb" min="0" step="100"></label>
-    <label class="check"><input type="checkbox" id="autostart"> Start with Windows, so Chrome downloads always reach fast-dm</label>
+    <label class="check"><input type="checkbox" id="autostart"> Start with Windows, so Chrome downloads always reach sofastdm</label>
     <p id="settingsError" class="error" role="alert" hidden></p>
     <div class="end"><button value="cancel" class="quiet" formnovalidate>Cancel</button><button class="primary" id="saveSettings" value="save">Save settings</button></div>
   </form>

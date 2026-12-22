@@ -222,7 +222,7 @@ async function loadSettings() {
   settings = r.settings;
   autostart = r.autostart;
   fillLimit();
-  if (r.bridge_error) notice(`Chrome downloads can't reach fast-dm. ${r.bridge_error}`);
+  if (r.bridge_error) notice(`Chrome downloads can't reach sofastdm. ${r.bridge_error}`);
 }
 $("limit").onchange = async () => {
   settings.limit_kb = Number($("limit").value);

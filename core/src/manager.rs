@@ -593,6 +593,17 @@ impl Manager {
     }
 }
 
+/// Takes over the list saved under the app's old name. Never replaces a newer list.
+pub fn adopt_list(old: &Path, new: &Path) -> std::io::Result<bool> {
+    if new.exists() || !old.exists() {
+        return Ok(false);
+    }
+    if let Some(d) = new.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::rename(old, new).map(|_| true)
+}
+
 fn file_name(p: &Path) -> String {
     p.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }

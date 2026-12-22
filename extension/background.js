@@ -53,7 +53,7 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({ id: "link", title: "Download with fast-dm", contexts: ["link", "image", "video", "audio"] });
+  chrome.contextMenus.create({ id: "link", title: "Download with sofastdm", contexts: ["link", "image", "video", "audio"] });
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -63,10 +63,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const r = await handOff(url, { referrer: info.pageUrl });
     if (!r.ok) problem = r.error;
   } catch {
-    problem = "Open the fast-dm app, then try again.";
+    problem = "Open the sofastdm app, then try again.";
   }
   await chrome.action.setBadgeBackgroundColor({ color: problem ? "#b92d26" : "#1a7a50" });
   await chrome.action.setBadgeText({ text: problem ? "!" : "+1" });
-  await chrome.action.setTitle({ title: problem || "fast-dm" });
+  await chrome.action.setTitle({ title: problem || "sofastdm" });
   setTimeout(() => chrome.action.setBadgeText({ text: "" }), 5000);
 });

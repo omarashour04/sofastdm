@@ -1,7 +1,7 @@
 {
-  "productName": "fast-dm",
+  "productName": "sofastdm",
   "version": "0.1.0",
-  "identifier": "app.fastdm.desktop",
+  "identifier": "app.sofastdm.desktop",
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,

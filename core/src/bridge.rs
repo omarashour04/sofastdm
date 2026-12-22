@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub const PORT: u16 = 47616;
+/// Keeps the app's first name, so an extension that hasn't been reloaded still works.
 const HEADER: &str = "x-fast-dm";
 
 #[derive(Clone)]
@@ -86,7 +87,7 @@ async fn show(State(c): State<Ctx>, h: HeaderMap) -> Reply {
         return refuse(StatusCode::FORBIDDEN, "not allowed");
     }
     (c.show)();
-    (StatusCode::OK, Json(json!({ "ok": true, "app": "fast-dm" })))
+    (StatusCode::OK, Json(json!({ "ok": true, "app": "sofastdm" })))
 }
 
 pub async fn serve(l: tokio::net::TcpListener, m: Arc<Manager>, extension_id: &str, on_show: Arc<dyn Fn() + Send + Sync>) {

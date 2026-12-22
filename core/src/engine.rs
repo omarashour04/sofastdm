@@ -121,7 +121,7 @@ pub fn client() -> Client {
         .tcp_nodelay(true)
         .connect_timeout(Duration::from_secs(15))
         .pool_idle_timeout(Duration::from_secs(20))
-        .user_agent(concat!("fast-dm/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("sofastdm/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("HTTP client")
 }

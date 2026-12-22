@@ -1,5 +1,5 @@
 [package]
-name = "fast-dm"
+name = "sofastdm"
 version = "0.1.0"
 edition = "2021"
 
@@ -7,7 +7,7 @@ edition = "2021"
 tauri-build = "2.8"
 
 [dependencies]
-fastdm-core = { path = "../core" }
+sofastdm-core = { path = "../core" }
 tauri = { version = "2.13", features = ["tray-icon", "custom-protocol"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["net"] }

@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 
-use fastdm_core::{bridge, manager::*};
+use sofastdm_core::{bridge, manager::*};
 use serde::Serialize;
 use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
@@ -116,7 +116,7 @@ fn show_in_folder(m: M, id: u64) -> Result<(), String> {
 }
 
 fn autostart() -> bool {
-    windows_registry::CURRENT_USER.open(RUN_KEY).and_then(|k| k.get_string("fast-dm")).is_ok()
+    windows_registry::CURRENT_USER.open(RUN_KEY).and_then(|k| k.get_string("sofastdm")).is_ok()
 }
 fn set_autostart(on: bool) -> Result<(), Box<dyn std::error::Error>> {
     if on == autostart() {
@@ -124,11 +124,21 @@ fn set_autostart(on: bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     let k = windows_registry::CURRENT_USER.create(RUN_KEY)?;
     if on {
-        k.set_string("fast-dm", format!("\"{}\" --hidden", std::env::current_exe()?.display()))?;
+        k.set_string("sofastdm", format!("\"{}\" --hidden", std::env::current_exe()?.display()))?;
     } else {
-        k.remove_value("fast-dm")?;
+        k.remove_value("sofastdm")?;
     }
     Ok(())
+}
+
+/// The app was first called fast-dm. Brings its list and startup setting along.
+fn adopt_old_name(base: &Path, dir: &Path) {
+    let _ = adopt_list(&base.join("fast-dm").join("downloads.json"), &dir.join("downloads.json"));
+    if let Ok(k) = windows_registry::CURRENT_USER.options().read().write().open(RUN_KEY) {
+        if k.get_string("fast-dm").is_ok() && set_autostart(true).is_ok() {
+            let _ = k.remove_value("fast-dm");
+        }
+    }
 }
 
 fn show(app: &AppHandle) {
@@ -157,16 +167,18 @@ fn stay_awake(m: Arc<Manager>) {
 
 fn main() {
     let hidden = std::env::args().any(|a| a == "--hidden");
-    // FASTDM_PORT and FASTDM_DATA let tests run beside the real app, without touching its list.
-    let port = std::env::var("FASTDM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(bridge::PORT);
+    // SOFASTDM_PORT and SOFASTDM_DATA let tests run beside the real app, without touching its list.
+    let port = std::env::var("SOFASTDM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(bridge::PORT);
     let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)));
     if listener.is_err() && tauri::async_runtime::block_on(bridge::show_existing(port)) {
         return; // Already running: that copy is now in front.
     }
-    let dir = std::env::var_os("FASTDM_DATA")
-        .map(PathBuf::from)
-        .or_else(|| dirs::data_local_dir().map(|d| d.join("fast-dm")))
-        .expect("no local app data folder");
+    let dir = std::env::var_os("SOFASTDM_DATA").map(PathBuf::from).unwrap_or_else(|| {
+        let base = dirs::data_local_dir().expect("no local app data folder");
+        let dir = base.join("sofastdm");
+        adopt_old_name(&base, &dir);
+        dir
+    });
 
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -192,18 +204,18 @@ fn main() {
             app.manage(BridgeError(error));
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("fast-dm")
+                .title("sofastdm")
                 .inner_size(960.0, 680.0)
                 .min_inner_size(560.0, 420.0)
                 .data_directory(dir.join("webview"))
                 .visible(!hidden)
                 .build()?;
 
-            let open = MenuItem::with_id(app, "open", "Open fast-dm", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open sofastdm", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("icon").clone())
-                .tooltip("fast-dm")
+                .tooltip("sofastdm")
                 .menu(&Menu::with_items(app, &[&open, &quit])?)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
@@ -227,7 +239,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("could not start fast-dm");
+        .expect("could not start sofastdm");
 
     app.run(|app, e| {
         if let RunEvent::Exit = e {

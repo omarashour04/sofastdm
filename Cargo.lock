@@ -757,39 +757,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-dm"
-version = "0.1.0"
-dependencies = [
- "dirs",
- "fastdm-core",
- "rfd",
- "serde",
- "tauri",
- "tauri-build",
- "tokio",
- "windows-registry",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "fastdm-core"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.23.1",
- "bytes",
- "dirs",
- "percent-encoding",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "url",
- "windows-sys 0.101.0",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2823,6 +2790,39 @@ checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sofastdm"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "rfd",
+ "serde",
+ "sofastdm-core",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "windows-registry",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "sofastdm-core"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "dirs",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "url",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
