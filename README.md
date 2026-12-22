@@ -6,7 +6,7 @@ A fast download manager for Windows: a Rust desktop app plus a Chrome extension.
 
 ## Use it
 
-1. Run `sofastdm-Setup-<version>.exe` (see below for building it). It can add desktop and Start menu shortcuts, and open the app when the PC starts.
+1. Download `sofastdm-Setup-<version>.exe` from the [latest release](https://github.com/omarashour04/sofastdm/releases/latest) and run it. It can add desktop and Start menu shortcuts, and open the app when the PC starts.
    Closing the window keeps it running by the clock; right-click its icon there to quit.
 2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the
    `extension` folder. Setup puts it in `%LOCALAPPDATA%\Programs\sofastdm\extension`.
