@@ -1,0 +1,5 @@
+target/
+/fast-dm.exe
+/fast-dm-old.exe
+# Personal notes for this machine
+/CLAUDE.md

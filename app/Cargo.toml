@@ -1,0 +1,17 @@
+[package]
+name = "fast-dm"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+fastdm-core = { path = "../core" }
+tauri = { version = "2.13", features = ["tray-icon", "custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["net"] }
+dirs = "7"
+rfd = { version = "0.18", default-features = false }
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Power"] }

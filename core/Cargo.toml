@@ -1,0 +1,18 @@
+[package]
+name = "fastdm-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
+base64 = "0.23.1"
+bytes = "1.12.2"
+dirs = "7.0.0"
+percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs"] }
+tokio-util = "0.7.20"
+url = "2.5.9"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Storage_FileSystem", "Win32_Security_Cryptography"] }

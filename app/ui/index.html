@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>fast-dm</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img class="logo" src="logo.png" width="64" height="64" alt="fast-dm">
+  <form id="add">
+    <label for="links" class="sr">Links to download</label>
+    <textarea id="links" rows="1" spellcheck="false" placeholder="Paste one link, or a whole list"></textarea>
+    <button class="primary" id="go" disabled>Download</button>
+    <div class="later">
+      <label><input type="checkbox" id="later"> Start later</label>
+      <input type="datetime-local" id="when" aria-label="Start time" hidden>
+    </div>
+  </form>
+</header>
+
+<main>
+  <p id="notice" role="status" hidden></p>
+  <section id="current"><ul id="live"></ul></section>
+  <section id="finished" hidden>
+    <div class="bar"><h2>Finished</h2><button class="quiet" id="clear">Clear list</button></div>
+    <ul id="done"></ul>
+  </section>
+  <div id="empty" hidden>
+    <img class="logo" src="logo.png" width="128" height="128" alt="">
+    <h1>Nothing downloading</h1>
+    <p>Paste a link above, or click a download in Chrome once the extension is installed.</p>
+  </div>
+</main>
+
+<footer>
+  <div id="total"><span id="speed"></span> <span id="unit">KB/s</span></div>
+  <label class="limit">Speed limit
+    <select id="limit"></select>
+  </label>
+  <span class="gap"></span>
+  <button class="quiet" id="pauseAll">Pause all</button>
+  <button class="quiet" id="resumeAll">Resume all</button>
+  <button class="quiet" id="openSettings">Settings</button>
+</footer>
+
+<dialog id="settings" aria-labelledby="st">
+  <form method="dialog">
+    <h2 id="st">Settings</h2>
+    <label class="row">Save downloads in
+      <span class="pick"><input id="dir" readonly><button type="button" id="pick">Choose folder</button></span>
+    </label>
+    <label class="check"><input type="checkbox" id="sort"> Sort into folders by type: Videos, Music, Documents and so on</label>
+    <label class="row">Downloads at the same time <input type="number" id="maxActive" min="1" max="20"></label>
+    <label class="row">Connections per download <input type="number" id="conns" min="1" max="32"></label>
+    <label class="row">Speed limit in KB/s, 0 for none <input type="number" id="limitKb" min="0" step="100"></label>
+    <label class="check"><input type="checkbox" id="autostart"> Start with Windows, so Chrome downloads always reach fast-dm</label>
+    <p id="settingsError" class="error" role="alert" hidden></p>
+    <div class="end"><button value="cancel" class="quiet" formnovalidate>Cancel</button><button class="primary" id="saveSettings" value="save">Save settings</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h2>Remove this download?</h2>
+    <p id="confirmText"></p>
+    <div class="end"><button class="quiet" value="no">Keep it</button><button class="danger" value="yes">Remove</button></div>
+  </form>
+</dialog>
+
+<template id="item">
+  <li>
+    <div class="top"><span class="name"></span><span class="pct"></span></div>
+    <canvas class="map" height="18" role="img"></canvas>
+    <div class="foot"><span class="info"></span><span class="actions"></span></div>
+  </li>
+</template>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 270px; margin: 0; padding: 16px; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; background: light-dark(#fffaf2, #2b1438); color: light-dark(#2b1438, #ffe8c2); }
+  p { margin: 0 0 12px; }
+  label { display: flex; gap: 8px; align-items: baseline; margin-bottom: 14px; }
+  input { accent-color: #0f8f86; margin: 0; }
+  button { font: inherit; font-weight: 700; border: 0; padding: 8px 14px 10px; background: #ff9f1c; color: #2b1438; box-shadow: inset 0 -4px #d66214, inset 0 3px #ffc46b; cursor: pointer; }
+  img { image-rendering: pixelated; display: block; margin-bottom: 12px; }
+</style>
+<img src="icon48.png" width="48" height="48" alt="">
+<p id="status" role="status">Looking for the fast-dm app</p>
+<label><input type="checkbox" id="on"> Send Chrome downloads to fast-dm</label>
+<button id="show" hidden>Open fast-dm</button>
+<script src="popup.js"></script>
+</html>
