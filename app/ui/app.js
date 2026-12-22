@@ -64,6 +64,7 @@ $("add").addEventListener("submit", async (e) => {
   if (!r) return;
   notice(r.errors.join("\n"));
   $("links").value = "";
+  localStorage.removeItem("links");
   $("later").checked = false;
   $("when").hidden = true;
   onInput();
@@ -367,3 +368,8 @@ checkUpdate();
 })();
 addEventListener("focus", refresh);
 $("links").focus();
+// Closing the window drops this page, so what was typed is kept for next time
+$("links").value = localStorage.getItem("links") || "";
+onInput();
+addEventListener("pagehide", () => localStorage.setItem("links", $("links").value));
+$("links").addEventListener("input", () => localStorage.setItem("links", $("links").value));

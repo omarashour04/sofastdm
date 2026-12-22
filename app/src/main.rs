@@ -6,16 +6,27 @@ use sofastdm_core::{bridge, log, manager::*, mcp, share, update};
 use serde::Serialize;
 use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager as _, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager as _, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 type M<'a> = State<'a, Arc<Manager>>;
-/// The newer version found, waiting for the user to accept it.
+/// When GitHub was last asked, and the newer version found, waiting for the user to accept it.
 #[derive(Default)]
-struct Found(std::sync::Mutex<Option<update::Update>>);
+struct Found(Mutex<Option<(Instant, Option<update::Update>)>>);
 struct Folder(PathBuf);
+/// Where the window was when it closed.
+#[derive(Default)]
+struct Place(Mutex<Option<Spot>>);
+#[derive(Clone, Copy)]
+struct Spot {
+    at: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    maximized: bool,
+}
 /// Why the Chrome extension can't reach the app, if it can't.
 struct BridgeError(Option<String>);
 
@@ -204,6 +215,12 @@ async fn check_update(m: M<'_>, f: State<'_, Found>) -> Result<Option<String>, S
     if !m.settings().check_updates {
         return Ok(None);
     }
+    // The page asks each time the window opens. GitHub is asked once a day.
+    if let Some((at, u)) = &*f.0.lock().unwrap() {
+        if at.elapsed() < Duration::from_secs(23 * 3600) {
+            return Ok(u.as_ref().map(|u| u.version.clone()));
+        }
+    }
     let feed = std::env::var("SOFASTDM_UPDATES").unwrap_or_else(|_| update::FEED.into());
     match update::check(m.client(), &feed, env!("CARGO_PKG_VERSION")).await {
         Ok(u) => {
@@ -211,7 +228,7 @@ async fn check_update(m: M<'_>, f: State<'_, Found>) -> Result<Option<String>, S
             if let Some(v) = &v {
                 log::line(format!("version {v} is available"));
             }
-            *f.0.lock().unwrap() = u;
+            *f.0.lock().unwrap() = Some((Instant::now(), u));
             Ok(v)
         }
         Err(e) => {
@@ -223,7 +240,7 @@ async fn check_update(m: M<'_>, f: State<'_, Found>) -> Result<Option<String>, S
 /// Fetches the new setup and opens it. The setup closes this copy itself, saving running downloads.
 #[tauri::command]
 async fn install_update(m: M<'_>, f: State<'_, Found>, d: State<'_, Folder>) -> Result<(), String> {
-    let u = f.0.lock().unwrap().clone().ok_or("There is no update to install.")?;
+    let u = f.0.lock().unwrap().clone().and_then(|(_, u)| u).ok_or("There is no update to install.")?;
     let p = update::fetch(m.client(), &u, &d.0.join("update")).await?;
     log::line(format!("opening the setup for version {}", u.version));
     open(&p, "The setup could not be opened.")
@@ -255,26 +272,74 @@ fn adopt_old_name(base: &Path, dir: &Path) {
     }
 }
 
+/// Opens the window, or brings it to the front.
 fn show(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    bring(app, true)
 }
-
 /// Brings the window on top without taking the keyboard from what the user is typing in.
 fn peek(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        if w.is_minimized().unwrap_or(false) {
-            let _ = w.unminimize();
+    bring(app, false)
+}
+/// There is no window while the app only sits by the clock: the page takes about 120 MB.
+fn bring(app: &AppHandle, focus: bool) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let app = app.clone();
+    // Building a window from an event on the main thread would never return.
+    std::thread::spawn(move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(w) = app.get_webview_window("main") {
+            return raise(&w, focus);
         }
-        if !w.is_visible().unwrap_or(false) {
-            let _ = w.show();
+        if let Err(e) = open_window(&app, focus) {
+            log::line(format!("the window could not open: {e}"));
         }
+    });
+}
+fn raise(w: &WebviewWindow, focus: bool) {
+    if w.is_minimized().unwrap_or(false) {
+        let _ = w.unminimize();
+    }
+    if !w.is_visible().unwrap_or(false) {
+        let _ = w.show();
+    }
+    if focus {
+        let _ = w.set_focus();
+    } else {
         let _ = w.set_always_on_top(true);
         let _ = w.set_always_on_top(false);
     }
+}
+fn open_window(app: &AppHandle, focus: bool) -> tauri::Result<()> {
+    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .title("sofastdm")
+        .inner_size(960.0, 680.0)
+        .min_inner_size(560.0, 420.0)
+        .data_directory(app.state::<Folder>().0.join("webview"))
+        .focused(focus)
+        // Shown once the page is there, so it doesn't flash white
+        .visible(false)
+        .on_page_load(move |w, e| {
+            if e.event() == PageLoadEvent::Finished {
+                raise(&w, focus);
+            }
+        })
+        .build()?;
+    let spot = *app.state::<Place>().0.lock().unwrap();
+    if let Some(s) = spot {
+        w.set_size(s.size)?;
+        // The screen it was on may have been unplugged
+        let on_screen = |m: &tauri::Monitor| {
+            let (p, z) = (m.position(), m.size());
+            (p.x - 20..p.x + z.width as i32 - 100).contains(&s.at.x) && (p.y - 20..p.y + z.height as i32 - 100).contains(&s.at.y)
+        };
+        if w.available_monitors()?.iter().any(on_screen) {
+            w.set_position(s.at)?;
+        }
+        if s.maximized {
+            w.maximize()?;
+        }
+    }
+    Ok(())
 }
 
 fn announce(app: &AppHandle, m: &Manager, e: Event) {
@@ -376,6 +441,7 @@ fn main() {
             app.manage(m.clone());
             app.manage(sharing);
             app.manage(Found::default());
+            app.manage(Place::default());
             app.manage(Folder(dir.clone()));
             toast::register(&dir);
             let (h, weak) = (app.handle().clone(), Arc::downgrade(&m));
@@ -403,13 +469,9 @@ fn main() {
             }
             app.manage(BridgeError(error));
 
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("sofastdm")
-                .inner_size(960.0, 680.0)
-                .min_inner_size(560.0, 420.0)
-                .data_directory(dir.join("webview"))
-                .visible(!hidden)
-                .build()?;
+            if !hidden {
+                show(app.handle());
+            }
 
             let open = MenuItem::with_id(app, "open", "Open sofastdm", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -440,18 +502,29 @@ fn main() {
                 }
             }
             // Closing the window keeps downloads going. Quit from the tray icon.
-            if let WindowEvent::CloseRequested { api, .. } = e {
-                api.prevent_close();
-                let _ = w.hide();
+            if let WindowEvent::CloseRequested { .. } = e {
+                if let (Ok(at), Ok(size), Ok(maximized), Ok(false)) = (w.outer_position(), w.inner_size(), w.is_maximized(), w.is_minimized()) {
+                    let place = w.state::<Place>();
+                    let mut p = place.0.lock().unwrap();
+                    // Maximized, those are the screen's. Keep the ones from before.
+                    *p = Some(match *p {
+                        Some(old) if maximized => Spot { maximized, ..old },
+                        _ if maximized => return,
+                        _ => Spot { at, size, maximized },
+                    });
+                }
             }
         })
         .build(tauri::generate_context!())
         .expect("could not start sofastdm");
 
-    app.run(|app, e| {
-        if let RunEvent::Exit = e {
+    app.run(|app, e| match e {
+        // The last window closed, which isn't quitting. Quitting has a code.
+        RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        RunEvent::Exit => {
             app.state::<Arc<Manager>>().shutdown();
             log::line("closed");
         }
+        _ => {}
     });
 }
